@@ -40,11 +40,6 @@ struct AboutView: View {
                 } label: {
                     Label("诊断", systemImage: "stethoscope")
                 }
-                NavigationLink {
-                    CreditsView()
-                } label: {
-                    Label("致谢与许可证", systemImage: "text.book.closed")
-                }
             } footer: {
                 footer
             }
@@ -59,79 +54,6 @@ struct AboutView: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
-    }
-}
-
-// MARK: - Credits (separate page, like GestaltX)
-
-struct CreditsView: View {
-    private struct Credit: Identifiable {
-        let id = UUID()
-        let name: String
-        let author: String
-        let license: String
-        let url: String
-    }
-
-    private let credits: [Credit] = [
-        .init(name: "hotd0g", author: "Simon Münch (lostfnm)", license: "GPL-3.0",
-              url: "https://github.com/lostfnm/hotd0g"),
-        .init(name: "blobswap", author: "YangJiiii · rooootdev", license: "GPL-3.0",
-              url: "https://github.com/YangJiiii/blobswap"),
-        .init(name: "Device Toolbox (AI Home Organizer)", author: "Baby (ios151)", license: "Open Source",
-              url: "https://github.com/ios151/Scripting"),
-        .init(name: "WCLab", author: "huami1314", license: "GPL-3.0",
-              url: "https://github.com/huami1314/WCLab"),
-        .init(name: "NeoSpring", author: "rooootdev · neonmodder123 · skadz108", license: "GPL-3.0",
-              url: "https://github.com/rooootdev/neospring"),
-        .init(name: "Ketamine", author: "Nouvborne", license: "GPL-3.0",
-              url: "https://github.com/Nouvborne/Ketamine"),
-        .init(name: "AirCard-iOS", author: "Johnny Franks", license: "MIT",
-              url: "https://github.com/Mak5er/AirCard-iOS"),
-        .init(name: "AirBeep", author: "LinkPass888", license: "GPL-3.0",
-              url: "https://github.com/LinkPass888/AirBeep"),
-        .init(name: "Nugget", author: "leminlimez", license: "GPL-3.0",
-              url: "https://github.com/leminlimez/Nugget"),
-        .init(name: "CarCanvas", author: "leminlimez", license: "GPL-3.0",
-              url: "https://github.com/leminlimez/CarCanvas"),
-        .init(name: "GoldenNugget", author: "GoldensHQ", license: "AGPL-3.0",
-              url: "https://github.com/GoldensHQ/GoldenNugget"),
-        .init(name: "AirliftSilence", author: "YiHoooong", license: "MIT",
-              url: "https://github.com/YiHoooong/AirliftSilence"),
-    ]
-
-    var body: some View {
-        List {
-            Section(L("License")) {
-                Text("GNU GPL v3")
-                Text(L("Facet is released under the GNU GPL v3. Source is available in the repository above."))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section(L("Credits")) {
-                ForEach(credits) { credit in
-                    Link(destination: URL(string: credit.url)!) {
-                        HStack(alignment: .firstTextBaseline) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(credit.name).foregroundStyle(.primary)
-                                Text(credit.author).font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 8)
-                            Text(credit.license).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
-
-            Section {
-                Text(L("NeoSpring respring is a WebKit-based technique. It is not a jailbreak and does not modify system binaries."))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .navigationTitle(L("Credits & Licenses"))
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
