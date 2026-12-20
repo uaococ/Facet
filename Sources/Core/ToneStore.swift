@@ -173,10 +173,7 @@ final class ToneStore {
                 if spec.optional { continue }
                 throw ToneStoreError.missingAsset
             }
-            try Hotd0g.write(spec.systemPath, silent)
-            if try readToneFile(spec.systemPath) != silent {
-                throw ToneStoreError.io("校验失败：" + spec.name)
-            }
+            try Hotd0g.writeVerified(spec.systemPath, silent, creating: false)
             silencedCount += 1
             log("silenced \(spec.name)")
         }

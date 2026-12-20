@@ -52,6 +52,11 @@ struct SpringBoardTool: View {
             }
         }
         .task { await model.load() }
+        .safeAreaInset(edge: .bottom) {
+            PendingApplyBar(isVisible: model.isDirty(for: domains) && !model.busy) {
+                Task { await model.apply(domains: domains) }
+            }
+        }
         .overlay { if model.busy { BusyOverlay(title: model.busyTitle, log: model.log) } }
         .animation(.easeInOut(duration: 0.18), value: model.busy)
         .alert(Brand.name, isPresented: Binding(
@@ -74,5 +79,38 @@ struct SpringBoardTool: View {
             get: { model.state[key] ?? false },
             set: { model.state[key] = $0 }
         )
+    }
+}
+
+struct PendingApplyBar: View {
+    let isVisible: Bool
+    let action: () -> Void
+
+    var body: some View {
+        if isVisible {
+            HStack(spacing: 12) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundStyle(.tint)
+                Text(L("Pending changes — tap Apply to write"))
+                    .font(.subheadline)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                Button(action: action) {
+                    Text(L("Apply"))
+                        .fontWeight(.semibold)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
     }
 }

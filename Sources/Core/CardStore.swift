@@ -323,12 +323,27 @@ final class CardStore {
             let manifestPath = basePath + "/" + name + "/manifest.json"
             guard let data = (try? Hotd0g.readOptional(manifestPath)) ?? nil,
                   let manifest = try? JSONDecoder().decode(BackupManifest.self, from: data) else { continue }
+            // Thumbnail: the backed-up artwork itself (prefer the combined
+            // background, smallest first to keep the list light).
+            let thumbNames = ["cardBackgroundCombined@2x.png", "cardBackgroundCombined.png",
+                              "cardBackgroundCombined@3x.png", "background@2x.png",
+                              "background.png", "background@3x.png"]
+            var thumb: Data? = nil
+            for want in thumbNames where thumb == nil {
+                if let e = manifest.entries.first(where: { $0.kind == "skin" && $0.existed && $0.target == want }),
+                   let storage = e.storage, !storage.contains("/") {
+                    if let raw = (try? Hotd0g.readOptional(basePath + "/" + name + "/files/" + storage)) ?? nil {
+                        thumb = Self.downsampledThumbnail(raw)
+                    }
+                }
+            }
             out.append(BackupEntry(id: manifest.id,
                                    cardID: manifest.cardID,
                                    cardName: manifest.cardName,
                                    createdAt: Date(timeIntervalSince1970: manifest.createdAt),
                                    fileCount: manifest.entries.filter { $0.existed }.count,
-                                   direction: manifest.direction))
+                                   direction: manifest.direction,
+                                   thumbnailData: thumb))
         }
         // 每张卡只保留最早的原始备份。
         var earliest: [String: BackupEntry] = [:]
@@ -339,6 +354,46 @@ final class CardStore {
             earliest[entry.cardID] = entry
         }
         return earliest.values.sorted { $0.createdAt > $1.createdAt }
+    }
+
+    /// Card artwork is ~1500px wide; the backup list shows it at 48x30pt.
+    /// Keep only a small JPEG so a long backup list stays light in memory
+    /// and row rendering never decodes a full-size PNG.
+    private static func downsampledThumbnail(_ data: Data) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let maxSide: CGFloat = 192
+        let scale = min(1, maxSide / max(image.size.width, image.size.height))
+        guard scale < 1 else { return data }
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        let small = renderer.image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        return small.jpegData(compressionQuality: 0.8)
+    }
+
+    /// Reads the full backed-up artwork for the preview sheet via Hotd0g.
+    func backupArtwork(_ entry: BackupEntry) -> Data? {
+        guard !entry.id.contains("/"), entry.id != ".", entry.id != ".." else {
+            return nil
+        }
+        _ = try? acquire()
+        let dirPath = backupsDirectory.appendingPathComponent(entry.id).path
+        guard let data = (try? Hotd0g.readOptional(dirPath + "/manifest.json")) ?? nil,
+              let manifest = try? JSONDecoder().decode(BackupManifest.self, from: data),
+              manifest.id == entry.id, manifest.cardID == entry.cardID else {
+            return nil
+        }
+        let skins = manifest.entries.filter { $0.kind == "skin" && $0.existed }
+        let names = Self.artNames + skins.map(\.target)
+        for name in names where !name.contains("/") && Self.artKind(for: name) != nil {
+            guard let item = skins.first(where: { $0.target == name }),
+                  let stored = item.storage, stored == "skin__" + name else {
+                continue
+            }
+            if let bytes = (try? Hotd0g.readOptional(dirPath + "/files/" + stored)) ?? nil, !bytes.isEmpty {
+                return bytes
+            }
+        }
+        return nil
     }
 
     @discardableResult
@@ -422,7 +477,14 @@ final class CardStore {
         return restored
     }
 
-    private func deleteBackup(backupID: String) {
+    /// Current artwork of a card as a 1536x969 PNG, for skin-pack snapshots.
+    func currentArtworkPNG(for card: WalletCard) -> Data? {
+        guard let art = readFirstArt(card.directory),
+              let image = Skins.image(fromArt: art) else { return nil }
+        return Skins.png(from: image, size: Skins.cardSize)
+    }
+
+    func deleteBackup(backupID: String) {
         _ = try? acquire()
         Hotd0g.removeDirectoryRecursive(backupsDirectory.appendingPathComponent(backupID, isDirectory: true).path)
     }

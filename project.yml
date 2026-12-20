@@ -8,12 +8,18 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.5-20261219.1"
-    CURRENT_PROJECT_VERSION: "202612191"
+    MARKETING_VERSION: "0.2.6-20261221.1"
+    CURRENT_PROJECT_VERSION: "202612211"
     TARGETED_DEVICE_FAMILY: "1,2"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: ""
+    CLANG_ENABLE_OBJC_ARC: YES
     ENABLE_BITCODE: NO
+
+packages:
+  ZIPFoundation:
+    url: https://github.com/weichsel/ZIPFoundation.git
+    exactVersion: 0.9.21
 
 targets:
   Facet:
@@ -21,6 +27,10 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+        excludes:
+          - Widgets/**
+    dependencies:
+      - package: ZIPFoundation
     settings:
       base:
         PRODUCT_NAME: Facet

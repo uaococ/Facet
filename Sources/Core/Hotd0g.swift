@@ -36,6 +36,18 @@ enum Hotd0gError: LocalizedError {
 }
 
 enum Hotd0g {
+    // The Objective-C transport has one pending XPC reply/error slot. All
+    // features share it, so a per-feature lock cannot prevent overlapping calls.
+    // Recursive locking keeps grant + create/remove sequences together when
+    // they call another wrapper method on the same worker thread.
+    private static let transportLock = NSRecursiveLock()
+
+    private static func withTransportLock<T>(_ operation: () throws -> T) rethrows -> T {
+        transportLock.lock()
+        defer { transportLock.unlock() }
+        return try operation()
+    }
+
     // MARK: - Dictionary helpers
 
     private static func dict(_ value: Any?) -> [String: Any] {
@@ -217,7 +229,7 @@ enum Hotd0g {
         for root in helperRoots {
             var resolved = normalizePath(root)
             if !hasTokenCoverage(for: root) {
-                let grant = dict(hd_grant_path(root))
+                let grant = withTransportLock { dict(hd_grant_path(root)) }
                 guard grant["ok"] as? Bool == true else {
                     let detail = grant["detail"] as? String ?? "unknown"
                     errors.append(root + ": " + detail)
@@ -253,8 +265,8 @@ enum Hotd0g {
 
     @discardableResult
     static func connect() -> Bool {
-        if !activeTokenPaths.isEmpty { return true }
-        return dict(hd_connect())["ok"] as? Bool == true
+        if isUnsandboxed || !activeTokenPaths.isEmpty { return true }
+        return withTransportLock { dict(hd_connect())["ok"] as? Bool == true }
     }
 
     /// True when the binary carries the TrollStore no-sandbox entitlement, so
@@ -270,7 +282,7 @@ enum Hotd0g {
     static func grant(_ path: String) throws {
         if isUnsandboxed { return }
         if hasTokenCoverage(for: path) { return }
-        try check(dict(hd_grant_path(path)))
+        try withTransportLock { try check(dict(hd_grant_path(path))) }
     }
 
     // MARK: - File I/O
@@ -278,7 +290,8 @@ enum Hotd0g {
     /// Reads a whole file, or nil when it does not exist.
     static func readOptional(_ path: String) throws -> Data? {
         if hasTokenCoverage(for: path) {
-            let fd = open(path, O_RDONLY)
+            var fd: Int32 = -1
+            repeat { fd = open(path, O_RDONLY) } while fd < 0 && errno == EINTR
             if fd < 0 {
                 if errno == ENOENT { return nil }
                 throw Hotd0gError.io(String(cString: strerror(errno)) + " (open)")
@@ -288,6 +301,7 @@ enum Hotd0g {
             var buf = [UInt8](repeating: 0, count: 16384)
             while true {
                 let n = Darwin.read(fd, &buf, buf.count)
+                if n < 0 && errno == EINTR { continue }
                 if n > 0 {
                     out.append(contentsOf: buf[0..<n])
                 } else if n == 0 {
@@ -298,79 +312,133 @@ enum Hotd0g {
             }
             return out
         }
-        let result = dict(hd_read_file(path))
-        if result["ok"] as? Bool == true { return result["data"] as? Data ?? Data() }
-        if (result["errnoValue"] as? NSNumber)?.int32Value == ENOENT { return nil }
-        try check(result)
-        return nil
+        return try withTransportLock {
+            let result = dict(hd_read_file(path))
+            if result["ok"] as? Bool == true { return result["data"] as? Data ?? Data() }
+            if (result["errnoValue"] as? NSNumber)?.int32Value == ENOENT { return nil }
+            try check(result)
+            return nil
+        }
     }
 
-    /// Writes in place. The file must already exist (open without O_CREAT).
-    static func write(_ path: String, _ data: Data) throws {
-        if hasTokenCoverage(for: path) {
-            let fd = open(path, O_WRONLY | O_TRUNC)
-            guard fd >= 0 else {
-                throw Hotd0gError.io(String(cString: strerror(errno)) + " (open)")
-            }
-            defer { close(fd) }
-            var ok = true
-            data.withUnsafeBytes { raw in
-                var remaining = raw.count
-                var base = raw.baseAddress
-                while remaining > 0 {
-                    let n = Darwin.write(fd, base, remaining)
-                    if n <= 0 { ok = false; break }
-                    remaining -= n
-                    base = base?.advanced(by: n)
-                }
-            }
-            fsync(fd)
-            if !ok { throw Hotd0gError.io(String(cString: strerror(errno)) + " (write)") }
-            return
-        }
-        try check(dict(hd_write_file(path, data)))
-    }
-
-    /// Writes, creating the file if needed: grant the parent directory, then
-    /// open with O_CREAT. The consumed sandbox extension is process-wide, so the
-    /// Darwin open here sees the same access the shim's own writes do.
-    static func writeCreating(_ path: String, _ data: Data) throws {
-        let dir = (path as NSString).deletingLastPathComponent
-        try grant(dir)
-        try openWriteCreate(path, data, regrantDir: dir)
-    }
-
-    private static func openWriteCreate(_ path: String, _ data: Data, regrantDir dir: String) throws {
-        var fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0o644)
-        if fd < 0, errno == EACCES || errno == EPERM {
-            try grant(dir)
-            fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0o644)
-        }
-        guard fd >= 0 else {
-            throw Hotd0gError.io(String(cString: strerror(errno)) + " (open)")
-        }
-        defer { close(fd) }
+    private static func writeDescriptor(_ fd: Int32, _ data: Data) throws {
+        var writeErrno: Int32 = 0
         var ok = true
         data.withUnsafeBytes { raw in
             var remaining = raw.count
             var base = raw.baseAddress
             while remaining > 0 {
-                let n = Darwin.write(fd, base, remaining)
-                if n <= 0 { ok = false; break }
+                guard let ptr = base else { break }
+                let n = Darwin.write(fd, ptr, remaining)
+                if n < 0 && errno == EINTR { continue }
+                if n <= 0 {
+                    writeErrno = n < 0 ? errno : EIO
+                    ok = false
+                    break
+                }
                 remaining -= n
-                base = base?.advanced(by: n)
+                base = ptr.advanced(by: n)
             }
         }
-        fsync(fd)
-        if !ok { throw Hotd0gError.io(String(cString: strerror(errno)) + " (write)") }
+        if !ok {
+            throw Hotd0gError.io(String(cString: strerror(writeErrno)) + " (write)")
+        }
+        var truncRes: Int32 = 0
+        repeat { truncRes = Darwin.ftruncate(fd, off_t(data.count)) } while truncRes < 0 && errno == EINTR
+        guard truncRes == 0 else {
+            throw Hotd0gError.io(String(cString: strerror(errno)) + " (ftruncate)")
+        }
+        var syncRes: Int32 = 0
+        repeat { syncRes = Darwin.fsync(fd) } while syncRes < 0 && errno == EINTR
+        guard syncRes == 0 else {
+            throw Hotd0gError.io(String(cString: strerror(errno)) + " (fsync)")
+        }
+    }
+
+    /// Writes in place without pre-truncating on open (truncates only after all
+    /// bytes land, retrying on EINTR). The file must already exist.
+    static func write(_ path: String, _ data: Data) throws {
+        if hasTokenCoverage(for: path) {
+            var fd: Int32 = -1
+            repeat { fd = open(path, O_WRONLY) } while fd < 0 && errno == EINTR
+            guard fd >= 0 else {
+                throw Hotd0gError.io(String(cString: strerror(errno)) + " (open)")
+            }
+            var needsClose = true
+            defer { if needsClose { close(fd) } }
+            try writeDescriptor(fd, data)
+            needsClose = false
+            guard close(fd) == 0 else {
+                throw Hotd0gError.io(String(cString: strerror(errno)) + " (close)")
+            }
+            return
+        }
+        try withTransportLock { try check(dict(hd_write_file(path, data))) }
+    }
+
+    /// Writes, creating the file if needed: grant the parent directory, then
+    /// open with O_CREAT (without O_TRUNC so a failed write does not zero out
+    /// an existing file before bytes are written).
+    static func writeCreating(_ path: String, _ data: Data) throws {
+        try withTransportLock {
+            let dir = (path as NSString).deletingLastPathComponent
+            try grant(dir)
+            try openWriteCreate(path, data, regrantDir: dir)
+        }
+    }
+
+    private static func openWriteCreate(_ path: String, _ data: Data, regrantDir dir: String) throws {
+        var fd: Int32 = -1
+        repeat { fd = open(path, O_CREAT | O_WRONLY, 0o644) } while fd < 0 && errno == EINTR
+        if fd < 0, errno == EACCES || errno == EPERM {
+            try grant(dir)
+            repeat { fd = open(path, O_CREAT | O_WRONLY, 0o644) } while fd < 0 && errno == EINTR
+        }
+        guard fd >= 0 else {
+            throw Hotd0gError.io(String(cString: strerror(errno)) + " (open)")
+        }
+        var needsClose = true
+        defer { if needsClose { close(fd) } }
+        try writeDescriptor(fd, data)
+        needsClose = false
+        guard close(fd) == 0 else {
+            throw Hotd0gError.io(String(cString: strerror(errno)) + " (close)")
+        }
+    }
+
+    /// Transactional write with byte-for-byte readback verification and automatic
+    /// rollback to the prior file state if writing or verification fails.
+    static func writeVerified(_ path: String, _ data: Data, creating: Bool) throws {
+        try withTransportLock {
+            let previous = try readOptional(path)
+            do {
+                if creating {
+                    try writeCreating(path, data)
+                } else {
+                    try write(path, data)
+                }
+                guard let actual = try readOptional(path), actual == data else {
+                    throw Hotd0gError.io("readback mismatch after writing \((path as NSString).lastPathComponent)")
+                }
+            } catch {
+                if let previous {
+                    try? writeCreating(path, previous)
+                } else if creating {
+                    try? remove(path)
+                }
+                throw error
+            }
+        }
     }
 
     /// Removes a file after granting its parent directory.
     static func remove(_ path: String) throws {
-        let dir = (path as NSString).deletingLastPathComponent
-        try grant(dir)
-        if unlink(path) != 0, errno != ENOENT {
-            throw Hotd0gError.io(String(cString: strerror(errno)) + " (unlink)")
+        try withTransportLock {
+            let dir = (path as NSString).deletingLastPathComponent
+            try grant(dir)
+            if unlink(path) != 0, errno != ENOENT {
+                throw Hotd0gError.io(String(cString: strerror(errno)) + " (unlink)")
+            }
         }
     }
 
@@ -477,35 +545,44 @@ enum Hotd0g {
     // MARK: - Immutable flag
 
     static func isLocked(_ path: String) -> Bool? {
-        let result = dict(hd_file_flags(path))
-        guard result["ok"] as? Bool == true else { return nil }
-        return (result["locked"] as? NSNumber)?.boolValue
+        withTransportLock {
+            let result = dict(hd_file_flags(path))
+            guard result["ok"] as? Bool == true else { return nil }
+            return (result["locked"] as? NSNumber)?.boolValue
+        }
     }
 
     static func setLocked(_ path: String, _ locked: Bool) throws {
-        try check(dict(hd_set_file_locked(path, locked)))
+        try withTransportLock { try check(dict(hd_set_file_locked(path, locked))) }
     }
 
     // MARK: - Diagnostics / logging
 
     static func signingSummary() -> String {
-        dict(hd_signing_info())["summary"] as? String ?? "unknown"
+        withTransportLock { dict(hd_signing_info())["summary"] as? String ?? "unknown" }
     }
 
     /// True when the signature's application-identifier belongs to another app.
     /// siriactionsd refuses such clients with 4097 on the first message, which
     /// looks like a permission bug but is really a signing-profile mismatch.
     static func bundleMismatch() -> Bool {
-        (dict(hd_signing_info())["bundleMismatch"] as? NSNumber)?.boolValue ?? false
+        withTransportLock {
+            (dict(hd_signing_info())["bundleMismatch"] as? NSNumber)?.boolValue ?? false
+        }
     }
 
     private static var loggerInstalled = false
     static func installLogger() {
-        guard !loggerInstalled else { return }
-        loggerInstalled = true
-        hd_set_logger { _, message in
-            guard let message else { return }
-            FacetLog.shared.append("[hotd0g] " + String(cString: message))
+        withTransportLock {
+            guard !loggerInstalled else { return }
+            loggerInstalled = true
+            hd_set_logger { _, message in
+                // The callback can arrive on an XPC thread while another thread
+                // holds transportLock. Keep logging independent of that lock;
+                // append enqueues its UI update without waiting for the main actor.
+                guard let message else { return }
+                FacetLog.shared.append("[hotd0g] " + String(cString: message))
+            }
         }
     }
 }

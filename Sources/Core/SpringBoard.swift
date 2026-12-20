@@ -29,6 +29,8 @@ struct SBTweak: Identifiable {
     var onValue: Any? = nil
     /// Companion boolean keys in the same domain toggled alongside `key`.
     var companionKeys: [String] = []
+    /// Additional domains that receive the same `key` / `onValue` alongside `domain`.
+    var companionDomains: [PlistDomain] = []
     /// Minimum iOS major version required to show this tweak.
     var minOSMajor: Int? = nil
     /// Hide on newer iPhone hardware majors that already ship this feature natively
@@ -64,6 +66,7 @@ private enum DeviceFilter {
 enum SBCatalog {
     static let groups: [String] = [
         "灵动岛", "锁屏", "电源", "日期与时间", "状态栏",
+        "通知", "主屏幕",
         "显示", "Safari 浏览器", "剪贴板", "辅助与触感",
         "相机", "进阶与 iOS 27 特性",
         "开发者",
@@ -115,6 +118,50 @@ enum SBCatalog {
         SBTweak(key: "SBDisableClockIconSecondsHand", domain: .globalPreferences, group: "状态栏",
                 titleKey: "停住时钟图标秒针",
                 detailKey: "让时钟 App 图标上的秒针停止走动。"),
+        
+        SBTweak(key: "SBStatusBarSingleTapOpensControlCenter", domain: .globalPreferences, group: "状态栏",
+                titleKey: "单击状态栏直接打开控制中心",
+                detailKey: "点按一下顶部状态栏即可直接呼出控制中心，无需下拉。",
+                companionDomains: [.springboard]),
+        SBTweak(key: "SBShowRSSI", domain: .globalPreferences, group: "状态栏",
+                titleKey: "状态栏信号显示数字 RSSI（dBm）",
+                detailKey: "在状态栏信号区域直接显示蜂窝网络数字信号强度（dBm）。",
+                companionDomains: [.springboard]),
+        
+        
+        SBTweak(key: "SBSuppressNoSimAlert", domain: .globalPreferences, group: "通知",
+                titleKey: "永久屏蔽「未安装 SIM 卡」弹窗",
+                detailKey: "无卡备用机开机或切飞行模式时不再弹出「未安装 SIM 卡」提示框。",
+                companionDomains: [.springboard]),
+        SBTweak(key: "SBAllowNotificationsDuringScreenSharing", domain: .globalPreferences, group: "通知",
+                titleKey: "录屏 / 投屏时允许弹出通知横幅",
+                detailKey: "在屏幕录制或隔空播放镜像投屏期间继续正常显示通知横幅。",
+                companionDomains: [.springboard]),
+        // Home Screen & Animations
+        SBTweak(key: "SBForceAllAppsToSupportLimitedResizing", domain: .globalPreferences, group: "主屏幕",
+                titleKey: "强制所有 App 支持小窗与自由缩放",
+                detailKey: "在折叠屏 / 台前调度多任务下允许任意未适配应用自由调整窗口尺寸。",
+                companionDomains: [.springboard],
+                minOSMajor: 26),
+        SBTweak(key: "SBDisableIconFlyInAnimation", domain: .globalPreferences, group: "主屏幕",
+                titleKey: "跳过解锁桌面图标飞入动画",
+                detailKey: "解锁进入桌面时直接展示图标，跳过图标飞入过渡动画。",
+                companionDomains: [.springboard]),
+        SBTweak(key: "SBDisableSnapshots", domain: .globalPreferences, group: "主屏幕",
+                titleKey: "关闭退后台多任务卡片截屏快照",
+                detailKey: "退出应用时不再截取后台多任务预览图，减少退后台卡顿与隐私暴露。",
+                companionDomains: [.springboard]),
+        SBTweak(key: "SBDisableParallax", domain: .globalPreferences, group: "主屏幕",
+                titleKey: "关闭壁纸与图标视差动效",
+                detailKey: "关闭倾斜手机时主屏幕壁纸与图标的视差位移效果。",
+                companionDomains: [.springboard]),
+        SBTweak(key: "SBSuppressAppShortcutTruncation", domain: .globalPreferences, group: "主屏幕",
+                titleKey: "桌面长按快捷菜单不截断长标题",
+                detailKey: "长按桌面应用图标弹出的快捷菜单完整显示长标题，不再省略截断。",
+                companionDomains: [.springboard]),
+        SBTweak(key: "EnableWakeGestureHaptic", domain: .coreMotion, group: "主屏幕",
+                titleKey: "抬腕唤醒时触发震动反馈",
+                detailKey: "每次抬起手机自动唤醒点亮屏幕时提供轻柔触感震动反馈。"),
         // Display (verified non-internal QuartzCore preference)
         SBTweak(key: "CAEnableExternalHighRefreshRateAndVRR", domain: .coreAnimation, group: "显示",
                 titleKey: "外接显示器高刷与 VRR",
@@ -241,6 +288,9 @@ enum SBCatalog {
                 ],
                 minOSMajor: 27),
         // Developer
+        SBTweak(key: "showInternalWidgets", domain: .chronod, group: "开发者",
+                titleKey: "解锁系统隐藏内部小组件",
+                detailKey: "在桌面小组件库中显示系统自带的隐藏内部诊断小组件。"),
         SBTweak(key: "MetalForceHudEnabled", domain: .globalPreferences, group: "开发者",
                 titleKey: "Metal 性能 HUD",
                 detailKey: "在用 Metal 渲染的 App 上强制显示性能浮层。"),
@@ -250,10 +300,10 @@ enum SBCatalog {
     ]
 
     /// On iOS 27+, `/private/var/mobile/Library/Preferences/com.apple.springboard.plist`
-    /// is unwritable from a sandboxed app and SpringBoard does not pick up its keys
-    /// from `.GlobalPreferences.plist`. Show only `.GlobalPreferences` tweaks on iOS 27+.
+    /// is unwritable from a sandboxed app (though writable under TrollStore).
     static var springboardDomainWritable: Bool {
-        !ProcessInfo.processInfo.isOperatingSystemAtLeast(
+        if Hotd0g.isUnsandboxed { return true }
+        return !ProcessInfo.processInfo.isOperatingSystemAtLeast(
             OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0))
     }
 
@@ -319,22 +369,29 @@ final class SpringBoardModel: ObservableObject {
     func load() async {
         guard !loaded else { return }
         let store = PlistStore.shared
-        let activeDomains = Array(Set(SBCatalog.availableTweaks.map(\.domain)))
+        let allTweaks = SBCatalog.availableTweaks
+        let sbWritable = SBCatalog.springboardDomainWritable
+        let activeDomains = Array(Set(allTweaks.flatMap { [$0.domain] + $0.companionDomains.filter { sbWritable || $0 != .springboard } }))
         let snapshot: [String: Bool] = await Task.detached {
-            var result: [String: Bool] = [:]
+            var dicts: [PlistDomain: [String: Any]] = [:]
             for domain in activeDomains {
-                let dict = store.dictionary(for: domain)
-                for tweak in SBCatalog.tweaks(for: domain) {
-                    if let expectedBool = tweak.onValue as? Bool {
-                        result[tweak.key] = (dict[tweak.key] as? Bool) == expectedBool
-                    } else if tweak.onValue is Int {
-                        result[tweak.key] = ((dict[tweak.key] as? Int) ?? 0) != 0
-                    } else if tweak.onValue != nil {
-                        result[tweak.key] = dict[tweak.key] != nil
-                    } else {
-                        result[tweak.key] = (dict[tweak.key] as? Bool) ?? false
-                    }
+                dicts[domain] = store.dictionary(for: domain)
+            }
+            func matches(_ tweak: SBTweak, in dict: [String: Any]) -> Bool {
+                if let expectedBool = tweak.onValue as? Bool {
+                    return (dict[tweak.key] as? Bool) == expectedBool
+                } else if tweak.onValue is Int {
+                    return ((dict[tweak.key] as? Int) ?? 0) != 0
+                } else if tweak.onValue != nil {
+                    return dict[tweak.key] != nil
+                } else {
+                    return (dict[tweak.key] as? Bool) ?? false
                 }
+            }
+            var result: [String: Bool] = [:]
+            for tweak in allTweaks {
+                let domainsToCheck = [tweak.domain] + tweak.companionDomains.filter { sbWritable || $0 != .springboard }
+                result[tweak.key] = domainsToCheck.allSatisfy { matches(tweak, in: dicts[$0] ?? [:]) }
             }
             return result
         }.value
@@ -353,16 +410,17 @@ final class SpringBoardModel: ObservableObject {
         let desired = state
         let base = baseline
         let store = PlistStore.shared
-        let targetDomains = PlistDomain.allCases.filter { domains.contains($0) }
+        let sbWritable = SBCatalog.springboardDomainWritable
+        let targetDomains = PlistDomain.allCases.filter { domains.contains($0) && (sbWritable || $0 != .springboard) }
 
-        let result: Result<Bool, Error> = await Task.detached(priority: .userInitiated) {
+        let result: Result<Set<PlistDomain>, Error> = await Task.detached(priority: .userInitiated) {
             do {
-                var usedFallback = false
-                for domain in targetDomains {
-                    var changes: [String: Any?] = [:]
-                    for tweak in SBCatalog.tweaks(for: domain) where desired[tweak.key] != base[tweak.key] {
-                        // updateValue keeps an explicit nil in the dictionary; a
-                        // plain subscript assignment of nil would drop the key.
+                var writtenDomains: Set<PlistDomain> = []
+                var perDomainChanges: [PlistDomain: [String: Any?]] = [:]
+                for tweak in SBCatalog.availableTweaks(for: domains) where desired[tweak.key] != base[tweak.key] {
+                    let writeDomains = ([tweak.domain] + tweak.companionDomains).filter { domains.contains($0) && (sbWritable || $0 != .springboard) }
+                    for domain in writeDomains {
+                        var changes = perDomainChanges[domain] ?? [:]
                         if desired[tweak.key] == true {
                             changes.updateValue(tweak.onValue ?? true, forKey: tweak.key)
                             for extra in tweak.companionKeys {
@@ -374,14 +432,19 @@ final class SpringBoardModel: ObservableObject {
                                 changes.updateValue(Optional<Any>.none, forKey: extra)
                             }
                         }
-                    }
-                    if !changes.isEmpty {
-                        if try store.write(domain, changes: changes, log: { collector.add($0) }) {
-                            usedFallback = true
-                        }
+                        perDomainChanges[domain] = changes
                     }
                 }
-                return .success(usedFallback)
+                for domain in targetDomains {
+                    if let changes = perDomainChanges[domain], !changes.isEmpty {
+                        _ = try store.write(domain, changes: changes, log: { collector.add($0) })
+                        writtenDomains.insert(domain)
+                    }
+                }
+                if writtenDomains.contains(.globalPreferences) {
+                    store.flushPreferencesDaemon(for: .springboard)
+                }
+                return .success(writtenDomains)
             } catch {
                 collector.add("[Err] \(error.localizedDescription)")
                 return .failure(error)
@@ -391,16 +454,13 @@ final class SpringBoardModel: ObservableObject {
         busy = false
         log = collector.snapshot
         switch result {
-        case .success(let requiresReboot):
+        case .success(let writtenDomains):
             for tweak in SBCatalog.availableTweaks(for: domains) {
                 baseline[tweak.key] = desired[tweak.key]
             }
-            suggestRespring = !requiresReboot
-            if requiresReboot {
-                alertMessage = "修改已写入。请立刻强制重启手机（音量+ → 音量- → 长按电源键），切勿普通关机或刷新 SpringBoard。"
-            } else {
-                alertMessage = "修改已写入，刷新 SpringBoard 生效。"
-            }
+            let summary = Self.activationSummary(for: writtenDomains, restoring: false)
+            suggestRespring = summary.wantsRespring
+            alertMessage = summary.message
         case .failure(let error):
             suggestRespring = false
             alertMessage = "失败：" + error.localizedDescription
@@ -415,15 +475,14 @@ final class SpringBoardModel: ObservableObject {
         let collector = LineCollector(tag: "springboard")
         let store = PlistStore.shared
         let targetDomains = PlistDomain.allCases.filter { domains.contains($0) && store.hasBackup($0) }
-        let result: Result<Bool, Error> = await Task.detached(priority: .userInitiated) {
+        let result: Result<Set<PlistDomain>, Error> = await Task.detached(priority: .userInitiated) {
             do {
-                var usedFallback = false
+                var restoredDomains: Set<PlistDomain> = []
                 for domain in targetDomains {
-                    if try store.restore(domain, log: { collector.add($0) }) {
-                        usedFallback = true
-                    }
+                    _ = try store.restore(domain, log: { collector.add($0) })
+                    restoredDomains.insert(domain)
                 }
-                return .success(usedFallback)
+                return .success(restoredDomains)
             } catch {
                 collector.add("[Err] \(error.localizedDescription)")
                 return .failure(error)
@@ -432,19 +491,58 @@ final class SpringBoardModel: ObservableObject {
         busy = false
         log = collector.snapshot
         switch result {
-        case .success(let requiresReboot):
+        case .success(let restoredDomains):
             loaded = false
             await load()
-            suggestRespring = !requiresReboot
-            if requiresReboot {
-                alertMessage = "原始偏好已恢复。请立刻强制重启手机（音量+ → 音量- → 长按电源键），切勿普通关机或刷新 SpringBoard。"
-            } else {
-                alertMessage = "已还原原始偏好，刷新 SpringBoard 生效。"
-            }
+            let summary = Self.activationSummary(for: restoredDomains, restoring: true)
+            suggestRespring = summary.wantsRespring
+            alertMessage = summary.message
         case .failure(let error):
             suggestRespring = false
             alertMessage = "失败：" + error.localizedDescription
         }
+    }
+
+    private static func activationSummary(for domains: Set<PlistDomain>, restoring: Bool) -> (wantsRespring: Bool, message: String) {
+        let acts = Set(domains.map(\.activation))
+        if acts.contains(.respring) {
+            return (
+                true,
+                restoring
+                    ? L("Original preferences restored. Refresh SpringBoard to apply.")
+                    : L("Changes written. Refresh SpringBoard to apply them.")
+            )
+        }
+        if acts == [.relaunchApp("Camera")] {
+            return (
+                false,
+                restoring
+                    ? L("Original Camera preferences restored. Force-quit and reopen Camera to apply.")
+                    : L("Camera settings saved. Force-quit and reopen Camera to apply.")
+            )
+        }
+        if acts == [.relaunchApp("Safari")] {
+            return (
+                false,
+                restoring
+                    ? L("Original Safari preferences restored. Force-quit and reopen Safari to apply.")
+                    : L("Safari settings saved. Force-quit and reopen Safari to apply.")
+            )
+        }
+        if acts.contains(.rebootDaemon) {
+            return (
+                false,
+                restoring
+                    ? L("Original preferences restored. Restart your device if the background service does not reload immediately.")
+                    : L("Changes saved. Restart your device if the background service does not pick them up immediately.")
+            )
+        }
+        return (
+            false,
+            restoring
+                ? L("Original preferences restored and active immediately.")
+                : L("Changes saved and active immediately.")
+        )
     }
 
     func runDiagnostics() async {

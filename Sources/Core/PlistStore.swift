@@ -5,17 +5,64 @@
 //  domain with a backup: other settings may have changed in the meantime.
 
 import Foundation
+import Darwin
+
+enum PlistActivation: Hashable {
+    case immediate
+    case relaunchApp(String)
+    case respring
+    case rebootDaemon
+}
 
 enum PlistDomain: String, CaseIterable {
     case springboard = "com.apple.springboard"
     case globalPreferences = ".GlobalPreferences"
+    case uiKit = "com.apple.UIKit"
     case camera = "com.apple.camera"
     case coreAnimation = "com.apple.coreanimation"
     case pasteboard = "com.apple.Pasteboard"
     case accessibility = "com.apple.Accessibility"
     case safari = "com.apple.mobilesafari"
+    case softwareUpdateServices = "com.apple.softwareupdateservicesd"
+    case mobileSoftwareUpdate = "com.apple.MobileSoftwareUpdate"
+    case sharingd = "com.apple.sharingd"
+    case nanoRegistry = "com.apple.NanoRegistry"
+    case coreMotion = "com.apple.coremotion"
+    case chronod = "com.apple.chronod"
 
     var fileName: String { rawValue + ".plist" }
+
+    var activation: PlistActivation {
+        switch self {
+        case .sharingd, .softwareUpdateServices, .mobileSoftwareUpdate, .accessibility:
+            return .immediate
+        case .camera:
+            return .relaunchApp("Camera")
+        case .safari:
+            return .relaunchApp("Safari")
+        case .springboard, .globalPreferences, .uiKit, .coreAnimation, .chronod:
+            return .respring
+        case .nanoRegistry, .pasteboard, .coreMotion:
+            return .rebootDaemon
+        }
+    }
+
+    var darwinNotifications: [String] {
+        switch self {
+        case .sharingd:
+            return ["com.apple.Sharing.prefsChanged"]
+        case .softwareUpdateServices, .mobileSoftwareUpdate:
+            return ["SUPreferencesChangedNotification", "SUPreferencesChangedNotificationAutoUpdate"]
+        case .accessibility:
+            return [
+                "com.apple.accessibility.cache.ax",
+                "com.apple.accessibility.cache.ast",
+                "com.apple.accessibility.cache.back.tap.enabled",
+            ]
+        default:
+            return []
+        }
+    }
 }
 
 enum PlistStoreError: LocalizedError {
@@ -33,6 +80,29 @@ final class PlistStore {
     let accessMethod = "hotd0g · Library/Preferences"
     private let recordKey = "Facet.prefs.written.v1"
     private let inPlaceBackupDir = "/private/var/mobile/Library/SpringBoard/.facet-prefs"
+
+    private typealias CFPreferencesFlushFn = @convention(c) (CFString, CFString) -> Void
+
+    private static let cfPrefsFlushFn: CFPreferencesFlushFn? = {
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let sym = dlsym(rtldDefault, "_CFPreferencesFlushCachesForIdentifier") else {
+            return nil
+        }
+        return unsafeBitCast(sym, to: CFPreferencesFlushFn.self)
+    }()
+
+    /// Forces `cfprefsd` (`handleFlushSourceForDomainMessage:`, XPC op 4 — unguarded
+    /// for all sandboxed clients) to synchronously flush any pending dirty changes to
+    /// disk, clear its in-memory `_plist` cache and cached fd, and bump the domain's
+    /// shared-memory generation counter so running processes reload from disk.
+    func flushPreferencesDaemon(for domain: PlistDomain) {
+        guard let flush = Self.cfPrefsFlushFn else { return }
+        if domain == .globalPreferences {
+            flush(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser)
+        } else {
+            flush(domain.rawValue as CFString, kCFPreferencesCurrentUser)
+        }
+    }
 
     // MARK: - Keys Facet has written (for restore)
 
@@ -126,6 +196,7 @@ final class PlistStore {
 
     private func readDiskDictionary(_ domain: PlistDomain) -> [String: Any]? {
         guard (try? Hotd0g.grant("/private/var/mobile/Library")) != nil else { return nil }
+        flushPreferencesDaemon(for: domain)
         let path = "/private/var/mobile/Library/Preferences/" + domain.fileName
         guard let data = FileManager.default.contents(atPath: path),
               let obj = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
@@ -141,8 +212,9 @@ final class PlistStore {
     // MARK: - Write
 
     /// Applies `changes` directly to `/private/var/mobile/Library/Preferences/<domain>.plist`.
-    /// Always returns `true` (direct-file write) because `cfprefsd` caches preferences in memory
-    /// and requires a full device reboot to reload disk edits.
+    /// `cfprefsd` watches preference vnodes via `respondToFileWrittenToBehindOurBack` and reloads
+    /// modified plists automatically; for daemons that also listen to Darwin notifications we post
+    /// them right after verification.
     @discardableResult
     func write(_ domain: PlistDomain, changes: [String: Any?], log: (String) -> Void) throws -> Bool {
         guard !changes.isEmpty else { return false }
@@ -150,7 +222,14 @@ final class PlistStore {
             FacetLog.shared.append("[prefs] set \(key) = \(value.map { "\($0)" } ?? "<remove>") in \(domain.fileName)")
         }
         try writeFileFallback(domain, changes: changes, captureOriginals: true, log: log)
-        return true
+        return domain.activation == .respring
+    }
+
+    private func postDarwinNotifications(for domain: PlistDomain) {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        for name in domain.darwinNotifications {
+            CFNotificationCenterPostNotification(center, CFNotificationName(name as CFString), nil, nil, true)
+        }
     }
 
     /// Writes the plist file directly after granting `/private/var/mobile/Library`.
@@ -165,7 +244,10 @@ final class PlistStore {
         }
         let path = "/private/var/mobile/Library/Preferences/" + domain.fileName
         let url = URL(fileURLWithPath: path)
-        let existing = try StoredFile.readIfPresent(url)
+        // Flush cfprefsd before reading so any pending dirty keys in memory are
+        // committed to disk first and cfprefsd drops its cached _plist / fd.
+        flushPreferencesDaemon(for: domain)
+        let existing = try Hotd0g.readOptional(path) ?? (try StoredFile.readIfPresent(url))
         var dict = try existing.map { try StoredFile.dictionary($0, at: url) } ?? [:]
         if captureOriginals {
             try snapshot(domain, keys: Array(changes.keys), current: dict)
@@ -177,19 +259,30 @@ final class PlistStore {
                 dict.removeValue(forKey: key)
             }
         }
-        guard let data = try? PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0) else {
-            throw PlistStoreError.io("could not encode \(domain.fileName)")
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0),
+              data.starts(with: Data("bplist00".utf8)),
+              (try? StoredFile.dictionary(data, at: url)) != nil else {
+            throw PlistStoreError.io("could not encode valid binary plist for \(domain.fileName)")
         }
         do {
-            try data.write(to: url)
+            try Hotd0g.writeVerified(path, data, creating: true)
         } catch {
-            throw PlistStoreError.io("\(domain.fileName) is not writable: \(error.localizedDescription)")
+            throw PlistStoreError.io("\(domain.fileName) write/verify failed: \(error.localizedDescription)")
         }
-        guard try Data(contentsOf: url) == data else {
-            throw PlistStoreError.io("verification failed: \(domain.fileName)")
+        // Flush cfprefsd again after the verified disk write to clear any race-read
+        // cache and increment the domain's shmem generation counter.
+        flushPreferencesDaemon(for: domain)
+        if domain == .globalPreferences, let probeKey = changes.keys.first {
+            _ = CFPreferencesCopyValue(
+                probeKey as CFString,
+                kCFPreferencesAnyApplication,
+                kCFPreferencesCurrentUser,
+                kCFPreferencesAnyHost
+            )
         }
-        FacetLog.shared.append("[prefs] wrote \(changes.count) key(s) directly to \(domain.fileName) — reboot required")
-        log("wrote \(changes.count) key(s) directly to \(domain.fileName) (reboot required)")
+        postDarwinNotifications(for: domain)
+        FacetLog.shared.append("[prefs] wrote + verified + synced cfprefsd for \(changes.count) key(s) in \(domain.fileName)")
+        log("wrote + verified + synced cfprefsd (\(changes.count) key(s)) in \(domain.fileName)")
     }
 
     // MARK: - Restore
@@ -214,7 +307,7 @@ final class PlistStore {
             try? Hotd0g.remove(snapshotPath(domain))
         }
         clearRecorded(domain)
-        return true
+        return domain.activation == .respring
     }
 
     // MARK: - Diagnostics

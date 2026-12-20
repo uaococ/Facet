@@ -36,6 +36,8 @@ struct ThemedIconRecord: Identifiable, Codable, Equatable {
     let title: String
     let hideOriginal: Bool
     let createdAt: Date
+    // Older records only saved the requested mode, not what each layout contained.
+    var replacedLayouts: [String]? = nil
 }
 
 final class IconThemeStore {
@@ -123,7 +125,7 @@ final class IconThemeStore {
     }
 
     /// A failed read must never turn into an empty list during a mutation.
-    private func readRecords() throws -> [ThemedIconRecord] {
+    fileprivate func readRecords() throws -> [ThemedIconRecord] {
         migrateLegacyIfNeeded()
         guard let data = try Hotd0g.readOptional(recordsURL.path) else {
             return []
@@ -226,6 +228,11 @@ final class IconThemeStore {
             log("direct WebClips grant failed (\(error.localizedDescription)), using Library lease")
         }
         let clipDir = "\(webClipsDir)/\(webclipID).webclip"
+        let existed = Hotd0g.fileExists(clipDir)
+        let iconPath = "\(clipDir)/icon.png"
+        let infoPath = "\(clipDir)/Info.plist"
+        let originalIcon = try Hotd0g.readOptional(iconPath)
+        let originalInfo = try Hotd0g.readOptional(infoPath)
         do {
             try ensureDirectory(clipDir)
         } catch {
@@ -237,8 +244,29 @@ final class IconThemeStore {
             throw error
         }
 
-        // 2. Write icon.png
-        let iconPath = "\(clipDir)/icon.png"
+        // Each batch item commits independently. If a later step fails, undo
+        // this item's assets without removing a previously installed theme.
+        var committed = false
+        defer {
+            if !committed {
+                do {
+                    if existed {
+                        for (path, original) in [(iconPath, originalIcon), (infoPath, originalInfo)] {
+                            if let original {
+                                try writeRawFile(path, data: original)
+                            } else if Hotd0g.fileExists(path) {
+                                try Hotd0g.remove(path)
+                            }
+                        }
+                    } else {
+                        try removeWebClipDirectory(clipDir)
+                    }
+                } catch {
+                    log("WebClip rollback failed: \(error.localizedDescription)")
+                }
+            }
+        }
+
         try writeRawFile(iconPath, data: iconPNG)
         log("wrote \(webclipID).webclip/icon.png (\(iconPNG.count)B)")
 
@@ -251,37 +279,33 @@ final class IconThemeStore {
             "IconIsPrecomposed": true,
             "IconIsScreenShotBased": false,
             "RemovalDisallowed": false,
-            "URL": "https://facet.local",
+            "URL": "",
         ]
         guard let infoData = try? PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0) else {
             throw IconThemeError.io("could not encode WebClip Info.plist")
         }
-        try writeRawFile("\(clipDir)/Info.plist", data: infoData)
+        try writeRawFile(infoPath, data: infoData)
         log("wrote \(webclipID).webclip/Info.plist → \(cleanID)")
 
-        // 4. Update IconState.plist (+ DesiredIconState.plist if present)
-        if hideOriginal {
-            let swapped = try swapInIconState(from: cleanID, to: webclipID, appendIfMissing: true, log: log)
-            log(swapped ? "replaced \(cleanID) in place with \(webclipID)" : "added \(webclipID) to home screen")
-        } else {
-            _ = try appendToIconStateIfAbsent(webclipID, log: log)
-            log("added \(webclipID) to home screen (kept original)")
-        }
-
-        let record = ThemedIconRecord(
-            id: existingIndex.map { records[$0].id } ?? UUID(),
+        let previous = existingIndex.map { records[$0] }
+        var record = ThemedIconRecord(
+            id: previous?.id ?? UUID(),
             bundleID: cleanID,
             webclipID: webclipID,
             title: cleanTitle,
             hideOriginal: hideOriginal,
             createdAt: Date()
         )
-        if let idx = existingIndex {
-            records[idx] = record
-        } else {
-            records.insert(record, at: 0)
+        try updateLayouts(bundle: cleanID, clip: webclipID, previous: previous, hide: hideOriginal) { replaced in
+            record.replacedLayouts = replaced
+            if let idx = existingIndex {
+                records[idx] = record
+            } else {
+                records.insert(record, at: 0)
+            }
+            try saveRecords(records)
         }
-        try saveRecords(records)
+        committed = true
         saveThumbnail(iconPNG, webclipID: webclipID)
         return record
     }
@@ -292,17 +316,11 @@ final class IconThemeStore {
         try Hotd0g.grant(libraryRoot)
         let clipDir = "\(webClipsDir)/\(record.webclipID).webclip"
         var records = try readRecords()
-        guard records.contains(where: { $0.id == record.id && $0.webclipID == record.webclipID }) else {
+        guard let current = records.first(where: { $0.id == record.id && $0.webclipID == record.webclipID }) else {
             throw CocoaError(.fileReadNoSuchFile)
         }
-
-        if record.hideOriginal {
-            _ = try swapInIconState(from: record.webclipID, to: record.bundleID, appendIfMissing: false, log: log)
-            log("restored \(record.bundleID) in IconState.plist")
-        } else {
-            try removeFromIconState(record.webclipID, log: log)
-            log("removed \(record.webclipID) from IconState.plist")
-        }
+        try updateLayouts(bundle: current.bundleID, clip: current.webclipID,
+                          previous: current, hide: nil)
 
         try removeWebClipDirectory(clipDir)
         log("removed \(record.webclipID).webclip")
@@ -362,7 +380,7 @@ final class IconThemeStore {
         var result: [(String, Data, [String: Any])] = []
         for path in [iconStatePath, desiredIconStatePath] {
             let url = URL(fileURLWithPath: path)
-            guard let data = try StoredFile.readIfPresent(url) else {
+            guard let data = try Hotd0g.readOptional(path) else {
                 if path == iconStatePath {
                     throw CocoaError(.fileReadNoSuchFile)
                 }
@@ -373,113 +391,56 @@ final class IconThemeStore {
         return result
     }
 
-    private func swapInIconState(from oldID: String, to newID: String,
-                                 appendIfMissing: Bool, log: (String) -> Void) throws -> Bool {
-        var swappedPrimary = false
-        for (path, _, layout) in try layouts() {
-            var dict = layout
-
-            var replaced = false
-            if let bar = dict["buttonBar"] {
-                dict["buttonBar"] = replaceValue(bar, from: oldID, to: newID, replaced: &replaced)
-            }
-            if let lists = dict["iconLists"] {
-                dict["iconLists"] = replaceValue(lists, from: oldID, to: newID, replaced: &replaced)
-            }
-
-            if !replaced && appendIfMissing && !containsIdentifier(dict, id: newID) {
-                var pages = (dict["iconLists"] as? [Any]) ?? []
-                if var lastPage = pages.last as? [Any] {
-                    lastPage.append(newID)
-                    pages[pages.count - 1] = lastPage
+    /// A nil mode removes only the managed clip, preserving later user edits.
+    private func updateLayouts(
+        bundle: String, clip: String, previous: ThemedIconRecord?, hide: Bool?,
+        commit: ([String]) throws -> Void = { _ in }
+    ) throws {
+        var replaced: [String] = []
+        var writes: [(path: String, original: Data, edited: Data)] = []
+        for (path, original, layout) in try layouts() {
+            let name = (path as NSString).lastPathComponent
+            let displaced: Bool
+            if let known = previous?.replacedLayouts {
+                displaced = known.contains(name)
+            } else if previous?.hideOriginal == true {
+                // Infer legacy placement from the snapshot only if it exists.
+                let url = backupsDir.appendingPathComponent(name)
+                if let bytes = try Hotd0g.readOptional(url.path) {
+                    displaced = IconLayout.contains(bundle, in: try StoredFile.dictionary(bytes, at: url))
                 } else {
-                    pages.append([newID])
+                    displaced = true
                 }
-                dict["iconLists"] = pages
-            }
-
-            guard let encoded = try? PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0) else {
-                throw IconThemeError.io("could not encode \((path as NSString).lastPathComponent)")
-            }
-            try writeRawFile(path, data: encoded)
-            if path == iconStatePath { swappedPrimary = replaced }
-        }
-        return swappedPrimary
-    }
-
-    private func appendToIconStateIfAbsent(_ newID: String, log: (String) -> Void) throws -> Bool {
-        for (path, _, layout) in try layouts() {
-            var dict = layout
-            if containsIdentifier(dict, id: newID) { continue }
-            var pages = (dict["iconLists"] as? [Any]) ?? []
-            if var lastPage = pages.last as? [Any] {
-                lastPage.append(newID)
-                pages[pages.count - 1] = lastPage
             } else {
-                pages.append([newID])
+                displaced = false
             }
-            dict["iconLists"] = pages
-            guard let encoded = try? PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0) else {
-                throw IconThemeError.io("could not encode \((path as NSString).lastPathComponent)")
+            var edited = layout
+            if IconLayout.update(&edited, bundle: bundle, clip: clip,
+                                 wasReplaced: displaced, hideOriginal: hide) {
+                replaced.append(name)
             }
-            try writeRawFile(path, data: encoded)
-        }
-        return true
-    }
-
-    private func removeFromIconState(_ targetID: String, log: (String) -> Void) throws {
-        for (path, _, layout) in try layouts() {
-            var dict = layout
-            if let bar = dict["buttonBar"] {
-                dict["buttonBar"] = removeValue(bar, target: targetID)
+            let bytes = try PropertyListSerialization.data(fromPropertyList: edited, format: .binary, options: 0)
+            guard bytes.starts(with: Data("bplist00".utf8)),
+                  let verified = try? StoredFile.dictionary(bytes, at: URL(fileURLWithPath: path)),
+                  let lists = verified["iconLists"] as? [Any], !lists.isEmpty else {
+                throw IconThemeError.io("IconState preflight check rejected malformed layout")
             }
-            if let lists = dict["iconLists"] {
-                dict["iconLists"] = removeValue(lists, target: targetID)
+            writes.append((path, original, bytes))
+        }
+        // Keep both layouts recoverable until the record has also been saved.
+        var attempted = 0
+        do {
+            for write in writes {
+                attempted += 1
+                try writeRawFile(write.path, data: write.edited)
             }
-            let encoded = try PropertyListSerialization.data(fromPropertyList: dict, format: .binary, options: 0)
-            try writeRawFile(path, data: encoded)
-        }
-    }
-
-    private func replaceValue(_ value: Any, from oldID: String, to newID: String, replaced: inout Bool) -> Any {
-        if let str = value as? String {
-            if str == oldID {
-                replaced = true
-                return newID
+            try commit(replaced)
+        } catch {
+            for write in writes.prefix(attempted).reversed() {
+                try? writeRawFile(write.path, data: write.original)
             }
-            return str
+            throw error
         }
-        if let arr = value as? [Any] {
-            return arr.map { replaceValue($0, from: oldID, to: newID, replaced: &replaced) }
-        }
-        if var d = value as? [String: Any], let sub = d["iconLists"] {
-            d["iconLists"] = replaceValue(sub, from: oldID, to: newID, replaced: &replaced)
-            return d
-        }
-        return value
-    }
-
-    private func removeValue(_ value: Any, target: String) -> Any {
-        if let arr = value as? [Any] {
-            return arr.compactMap { item -> Any? in
-                if let str = item as? String, str == target { return nil }
-                return removeValue(item, target: target)
-            }
-        }
-        if var d = value as? [String: Any], let sub = d["iconLists"] {
-            d["iconLists"] = removeValue(sub, target: target)
-            return d
-        }
-        return value
-    }
-
-    private func containsIdentifier(_ value: Any, id: String) -> Bool {
-        if let str = value as? String { return str == id }
-        if let arr = value as? [Any] { return arr.contains { containsIdentifier($0, id: id) } }
-        if let d = value as? [String: Any] {
-            return d.values.contains { containsIdentifier($0, id: id) }
-        }
-        return false
     }
 
     // MARK: - Low-level File Helpers
@@ -493,24 +454,10 @@ final class IconThemeStore {
     }
 
     private func writeRawFile(_ path: String, data: Data) throws {
-        let fd = open(path, O_CREAT | O_WRONLY | O_TRUNC, 0o644)
-        guard fd >= 0 else {
-            throw IconThemeError.io("\((path as NSString).lastPathComponent): \(String(cString: strerror(errno)))")
-        }
-        defer { close(fd) }
-        var ok = true
-        data.withUnsafeBytes { raw in
-            var remaining = raw.count
-            var base = raw.baseAddress
-            while remaining > 0 {
-                let n = Darwin.write(fd, base, remaining)
-                if n <= 0 { ok = false; break }
-                remaining -= n
-                base = base?.advanced(by: n)
-            }
-        }
-        if !ok || fsync(fd) != 0 {
-            throw IconThemeError.io("write \((path as NSString).lastPathComponent): \(String(cString: strerror(errno)))")
+        do {
+            try Hotd0g.writeVerified(path, data, creating: true)
+        } catch {
+            throw IconThemeError.io("\((path as NSString).lastPathComponent): \(error.localizedDescription)")
         }
     }
 
@@ -602,33 +549,41 @@ final class IconThemeModel: ObservableObject {
     }
 
     func apply(bundleID: String, title: String, iconPNG: Data, hideOriginal: Bool) async {
-        guard !busy else { return }
+        let icon = IconImport(id: bundleID, title: title, png: iconPNG)
+        await applyBatch([icon], hideOriginal: hideOriginal)
+    }
+
+    /// Serialize writes to the same layouts. Stop on failure and keep earlier records restorable.
+    func applyBatch(_ icons: [IconImport], hideOriginal: Bool) async {
+        guard !busy, !icons.isEmpty else { return }
         busy = true
-        busyTitle = "正在应用自定义图标…"
         log = []
+        offerRespring = false
         let collector = LineCollector(tag: "icons")
-        let result: Result<ThemedIconRecord, Error> = await Task.detached(priority: .userInitiated) {
+        var completed = 0
+        for icon in icons {
+            busyTitle = L("Applying custom icon…") + " \(completed + 1)/\(icons.count)"
             do {
-                let rec = try IconThemeStore.shared.apply(
-                    bundleID: bundleID, title: title, iconPNG: iconPNG,
-                    hideOriginal: hideOriginal, log: { collector.add($0) }
-                )
-                return .success(rec)
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try IconThemeStore.shared.apply(
+                        bundleID: icon.id, title: icon.title, iconPNG: icon.png,
+                        hideOriginal: hideOriginal, log: { collector.add($0) }
+                    )
+                }.value
+                completed += 1
             } catch {
-                collector.add("[Err] \(error.localizedDescription)")
-                return .failure(error)
+                let message = L("Failed: ") + icon.id + " · " + error.localizedDescription
+                collector.add(message)
+                alertMessage = "\(completed)/\(icons.count) · " + message
+                break
             }
-        }.value
+        }
+        await refreshApps()
         busy = false
         log = collector.snapshot
-        records = IconThemeStore.shared.loadRecords()
-        switch result {
-        case .success:
+        if completed == icons.count {
             offerRespring = true
-            alertMessage = "自定义图标已写入，刷新 SpringBoard 后在桌面生效。"
-        case .failure(let error):
-            offerRespring = false
-            alertMessage = "失败：" + error.localizedDescription
+            alertMessage = L("Custom icon applied. Refresh SpringBoard to see it on your Home Screen.")
         }
     }
 
@@ -660,7 +615,7 @@ final class IconThemeModel: ObservableObject {
         }
     }
 
-    func restoreAll() async {
+    func restoreAll(originalLayout: Bool = true) async {
         guard !busy else { return }
         busy = true
         busyTitle = "正在还原…"
@@ -668,7 +623,14 @@ final class IconThemeModel: ObservableObject {
         let collector = LineCollector(tag: "icons")
         let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
             do {
-                try IconThemeStore.shared.restoreAll(log: { collector.add($0) })
+                let store = IconThemeStore.shared
+                if originalLayout {
+                    try store.restoreAll(log: { collector.add($0) })
+                } else {
+                    for record in try store.readRecords() {
+                        try store.restore(record, log: { collector.add($0) })
+                    }
+                }
                 return .success(())
             } catch {
                 collector.add("[Err] \(error.localizedDescription)")
@@ -681,7 +643,11 @@ final class IconThemeModel: ObservableObject {
         switch result {
         case .success:
             offerRespring = true
-            alertMessage = "已清除全部自定义图标并恢复原始桌面布局，刷新 SpringBoard 生效。"
+            if originalLayout {
+                alertMessage = L("All custom icons removed and original layout restored. Refresh SpringBoard to apply.")
+            } else {
+                alertMessage = L("Custom icons removed. Refresh SpringBoard to apply.")
+            }
         case .failure(let error):
             offerRespring = false
             alertMessage = "失败：" + error.localizedDescription

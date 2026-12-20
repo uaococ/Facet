@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 //  Brand.swift
-//  App name.
+//  App name and the L() localization helper.
 //
 
 import Foundation
+
+/// NSLocalizedString wrapper. Keys are the English source strings; the
+/// zh-Hans translation lives in zh-Hans.lproj/Localizable.strings. A missing
+/// key falls back to the English source.
+func L(_ key: String) -> String { NSLocalizedString(key, comment: "") }
 
 enum Brand {
     static let name = "Facet"
@@ -17,5 +22,5 @@ enum Brand {
     }
 
     /// Upstream compatibility string, kept in one place.
-    static let osRange = "iOS 26.0 – 27.3 RC"
+    static let osRange = "iOS 26.0 – 27.3"
 }

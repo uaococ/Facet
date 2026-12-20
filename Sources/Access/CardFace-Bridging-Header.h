@@ -15,3 +15,4 @@ CFTypeRef _Nullable SecTaskCopyValueForEntitlement(SecTaskRef _Nonnull task, CFS
 + (instancetype)defaultWorkspace;
 - (bool)openApplicationWithBundleID:(NSString*)bundleID;
 @end
+#import "CCBitmapWriter.h"

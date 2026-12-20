@@ -11,8 +11,10 @@ import UIKit
 struct IconThemeTool: View {
     @EnvironmentObject private var model: IconThemeModel
     @EnvironmentObject private var app: AppModel
+    @State private var showBatch = false
     @State private var showEditor = false
     @State private var confirmRestoreAll = false
+    @State private var restoreLayout = false
 
     var body: some View {
         List {
@@ -21,6 +23,12 @@ struct IconThemeTool: View {
                     showEditor = true
                 } label: {
                     Label("新增自定义图标", systemImage: "plus.app")
+                }
+                .disabled(model.busy)
+                Button {
+                    showBatch = true
+                } label: {
+                    Label(L("Import icon theme"), systemImage: "square.grid.2x2")
                 }
                 .disabled(model.busy)
             }
@@ -54,12 +62,22 @@ struct IconThemeTool: View {
 
             if model.hasLayoutBackup || !model.records.isEmpty {
                 Section {
-                    Button(role: .destructive) {
-                        confirmRestoreAll = true
-                    } label: {
-                        Label("还原全部图标与原始布局", systemImage: "arrow.uturn.backward")
+                    if !model.records.isEmpty {
+                        Button(L("Remove custom icons and keep current layout")) {
+                            restoreLayout = false
+                            confirmRestoreAll = true
+                        }
+                        .disabled(model.busy)
                     }
-                    .disabled(model.busy)
+                    if model.hasLayoutBackup {
+                        Button(role: .destructive) {
+                            restoreLayout = true
+                            confirmRestoreAll = true
+                        } label: {
+                            Label(L("Restore All & Original Layout"), systemImage: "arrow.uturn.backward")
+                        }
+                        .disabled(model.busy)
+                    }
                 }
             }
         }
@@ -71,6 +89,11 @@ struct IconThemeTool: View {
                 Task { await model.apply(bundleID: bundleID, title: title, iconPNG: png, hideOriginal: hideOriginal) }
             }
         }
+        .background(
+            Color.clear.sheet(isPresented: $showBatch) {
+                IconBatchView()
+            }
+        )
         .overlay { if model.busy { BusyOverlay(title: model.busyTitle, log: model.log) } }
         .animation(.easeInOut(duration: 0.18), value: model.busy)
         .alert(Brand.name, isPresented: Binding(
@@ -94,19 +117,23 @@ struct IconThemeTool: View {
             Text(model.alertMessage ?? "")
         }
         .background(
-            Color.clear.alert("还原全部自定义图标？", isPresented: $confirmRestoreAll) {
-                Button("还原", role: .destructive) {
-                    Task { await model.restoreAll() }
+            Color.clear.alert(L("Restore all custom icons?"), isPresented: $confirmRestoreAll) {
+                Button(L("Restore"), role: .destructive) {
+                    Task { await model.restoreAll(originalLayout: restoreLayout) }
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("将移除所有 Facet 生成的 WebClip 并恢复原始桌面布局。")
+                if restoreLayout {
+                    Text(L("Restore the first layout backup? Later Home Screen changes will be lost."))
+                } else {
+                    Text(L("Remove only custom icons and keep your current Home Screen layout?"))
+                }
             }
         )
     }
 }
 
-private struct IconThumb: View {
+struct IconThumb: View {
     let data: Data?
 
     var body: some View {
@@ -334,16 +361,18 @@ private struct IconThemeEditorSheet: View {
                     pickerItem = nil
                 }
             }
-            .sheet(isPresented: $showAppPicker) {
-                HomeScreenAppPickerSheet(apps: homeApps) { selected in
-                    bundleID = selected.bundleID
-                    if title.isEmpty {
-                        // Use the concise part after "·" if present, otherwise displayName
-                        let parts = selected.displayName.components(separatedBy: " · ")
-                        title = parts.last ?? selected.displayName
+            .background(
+                Color.clear.sheet(isPresented: $showAppPicker) {
+                    HomeScreenAppPickerSheet(apps: homeApps) { selected in
+                        bundleID = selected.bundleID
+                        if title.isEmpty {
+                            // Use the concise part after "·" if present, otherwise displayName
+                            let parts = selected.displayName.components(separatedBy: " · ")
+                            title = parts.last ?? selected.displayName
+                        }
                     }
                 }
-            }
+            )
         }
     }
 

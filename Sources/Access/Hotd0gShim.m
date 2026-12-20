@@ -1050,6 +1050,18 @@ NSDictionary *hd_grant_path(NSString *path) {
             L(@"grant %@ failed (%@), falling back to Library", canonical, grant[@"detail"]);
             grant = hd_fid_grant(@"/private/var/mobile/Library");
         }
+        // On iOS 17/18, LocalStorage fid= grants for Library can fail with
+        // NSFileProviderErrorDomain -1005; fall back to the Photos traversal route.
+        if (![grant[@"ok"] boolValue] && !ConnectionLost()) {
+            L(@"grant %@ via LocalStorage failed (%@), falling back to Photos traversal",
+              canonical, grant[@"detail"] ?: @"?");
+            NSDictionary *photosGrant = hd_photos_grant(canonical);
+            if (![photosGrant[@"ok"] boolValue] && !ConnectionLost() &&
+                ![canonical isEqualToString:@"/private/var/mobile/Library"]) {
+                photosGrant = hd_photos_grant(@"/private/var/mobile/Library");
+            }
+            if ([photosGrant[@"ok"] boolValue]) return photosGrant;
+        }
         return grant;
     }
     if ([canonical isEqualToString:@"/private/var/mobile/Media"] ||
@@ -1161,12 +1173,15 @@ NSDictionary *hd_write_file(NSString *path, NSData *data) {
     if (![grant[@"ok"] boolValue]) return GrantFailure(grant);
 
     const char *filePath = canonical.fileSystemRepresentation;
-    int fd = filePath ? open(filePath, O_WRONLY | O_TRUNC) : -1;
+    int fd = -1;
+    if (filePath) {
+        do { fd = open(filePath, O_WRONLY); } while (fd < 0 && errno == EINTR);
+    }
     if (fd < 0 && (errno == EACCES || errno == EPERM)) {
         MarkGranted(directory, NO);
         grant = EnsureGranted(directory);
-        if ([grant[@"ok"] boolValue]) {
-            fd = filePath ? open(filePath, O_WRONLY | O_TRUNC) : -1;
+        if ([grant[@"ok"] boolValue] && filePath) {
+            do { fd = open(filePath, O_WRONLY); } while (fd < 0 && errno == EINTR);
         }
     }
     if (fd < 0) {
@@ -1179,6 +1194,7 @@ NSDictionary *hd_write_file(NSString *path, NSData *data) {
     NSUInteger remaining = data.length;
     while (remaining > 0) {
         ssize_t count = write(fd, bytes, remaining);
+        if (count < 0 && errno == EINTR) continue;
         if (count <= 0) {
             int code = (count < 0) ? errno : EIO;
             close(fd);
@@ -1188,8 +1204,27 @@ NSDictionary *hd_write_file(NSString *path, NSData *data) {
         bytes += count;
         remaining -= (NSUInteger)count;
     }
-    fsync(fd);
-    close(fd);
+    int truncRes = 0;
+    do { truncRes = ftruncate(fd, (off_t)data.length); } while (truncRes < 0 && errno == EINTR);
+    if (truncRes != 0) {
+        int code = errno;
+        close(fd);
+        return @{ @"ok": @NO, @"stage": @"write", @"errnoValue": @(code),
+                  @"detail": ErrnoDetail(code) };
+    }
+    int syncRes = 0;
+    do { syncRes = fsync(fd); } while (syncRes < 0 && errno == EINTR);
+    if (syncRes != 0) {
+        int code = errno;
+        close(fd);
+        return @{ @"ok": @NO, @"stage": @"write", @"errnoValue": @(code),
+                  @"detail": ErrnoDetail(code) };
+    }
+    if (close(fd) != 0) {
+        int code = errno;
+        return @{ @"ok": @NO, @"stage": @"write", @"errnoValue": @(code),
+                  @"detail": ErrnoDetail(code) };
+    }
     L(@"write %@: %lu bytes", canonical, (unsigned long)data.length);
     return @{ @"ok": @YES, @"stage": @"done" };
 }

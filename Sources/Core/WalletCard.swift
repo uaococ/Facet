@@ -39,4 +39,14 @@ struct BackupEntry: Identifiable, Hashable {
     let createdAt: Date
     let fileCount: Int
     let direction: String     // flash / restore
+    var thumbnailData: Data? = nil   // downsampled card artwork, for the backup list icon
+
+    // Thumbnail bytes stay out of equality/hashing: list diffing must not
+    // hash image data, and a re-scan with identical metadata is not a change.
+    static func == (lhs: BackupEntry, rhs: BackupEntry) -> Bool {
+        lhs.id == rhs.id && lhs.cardID == rhs.cardID && lhs.cardName == rhs.cardName
+            && lhs.createdAt == rhs.createdAt && lhs.fileCount == rhs.fileCount
+            && lhs.direction == rhs.direction
+    }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }

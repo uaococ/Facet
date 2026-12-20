@@ -62,7 +62,10 @@ struct OrganizerPlan: Identifiable {
     let id = UUID()
     let action: OrganizerActionKind
     let descending: Bool
-    let dissolveFolders: Bool
+    /// Set to true whenever the AI saw apps inside existing folders. The old
+    /// folders must be dissolved before the plan is applied, otherwise those
+    /// apps are not in the working pool and the plan silently loses them.
+    var dissolveFolders: Bool
     let selectedPages: [Int]
     let folders: [OrganizerFolderPlan]
     let remainingLoose: [HomeScreenApp]
@@ -114,16 +117,86 @@ struct LayoutSnapshot: Identifiable, Codable, Equatable {
     }
 }
 
+struct OrganizerAPIHeader: Codable, Equatable, Identifiable {
+    var id: UUID
+    var name: String
+    var value: String
+    var enabled: Bool
+
+    init(id: UUID = UUID(), name: String = "", value: String = "", enabled: Bool = true) {
+        self.id = id
+        self.name = name
+        self.value = value
+        self.enabled = enabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+    }
+}
+
 struct OrganizerAPIConfig: Codable, Equatable {
     var baseURL: String = "https://api.openai.com/v1"
     var apiKey: String = ""
     var model: String = "gpt-4o-mini"
     var stylePrompt: String = HomeOrganizerStore.defaultStylePrompt
 
+    // MARK: Advanced settings
+
+    /// Extra request headers (e.g. `x-opencode-session`, `User-Agent`). Applied after the built-in
+    /// `Authorization` / `Content-Type` headers, so a header with the same name overrides the default.
+    var customHeaders: [OrganizerAPIHeader] = []
+    /// Request timeout in seconds (clamped to 5...600 when used).
+    var timeoutSeconds: Int = 150
+    /// When false the request asks for `stream: false` and parses a single JSON response.
+    var streamEnabled: Bool = true
+    /// Explicit temperature override. When nil, 0.3 is sent unless the model is a reasoner/o-series model.
+    var temperature: Double? = nil
+    /// Optional `top_p` sampling parameter.
+    var topP: Double? = nil
+    /// Optional `max_tokens` parameter.
+    var maxTokens: Int? = nil
+    /// Path appended to the normalized Base URL when fetching `/models`. A full http(s) URL overrides the Base URL entirely.
+    var modelsPath: String = "/models"
+    /// Raw JSON object merged into the chat request body (overriding top-level keys when duplicated).
+    var extraBodyJSON: String = ""
+
     var isConfigured: Bool {
         !baseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var effectiveTimeout: TimeInterval {
+        TimeInterval(min(max(timeoutSeconds, 5), 600))
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case baseURL, apiKey, model, stylePrompt
+        case customHeaders, timeoutSeconds, streamEnabled, temperature, topP, maxTokens, modelsPath, extraBodyJSON
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // Older saved configs only contain the four basic fields; every advanced field falls back to its default.
+        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL) ?? "https://api.openai.com/v1"
+        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? "gpt-4o-mini"
+        stylePrompt = try c.decodeIfPresent(String.self, forKey: .stylePrompt) ?? HomeOrganizerStore.defaultStylePrompt
+        customHeaders = try c.decodeIfPresent([OrganizerAPIHeader].self, forKey: .customHeaders) ?? []
+        timeoutSeconds = try c.decodeIfPresent(Int.self, forKey: .timeoutSeconds) ?? 150
+        streamEnabled = try c.decodeIfPresent(Bool.self, forKey: .streamEnabled) ?? true
+        temperature = try c.decodeIfPresent(Double.self, forKey: .temperature)
+        topP = try c.decodeIfPresent(Double.self, forKey: .topP)
+        maxTokens = try c.decodeIfPresent(Int.self, forKey: .maxTokens)
+        modelsPath = try c.decodeIfPresent(String.self, forKey: .modelsPath) ?? "/models"
+        extraBodyJSON = try c.decodeIfPresent(String.self, forKey: .extraBodyJSON) ?? ""
     }
 }
 
@@ -176,7 +249,7 @@ final class HomeOrganizerStore {
       * none：仅聊天/解释，不改动布局（folders 填 []）。
     - options：仅 action 为 ask 时填，是给用户点选的若干候选回答（字符串数组）；其他 action 填 []。
     - descending：仅 action 为 sort 时有效，true 为 Z→A 倒序，false 为 A→Z 正序。
-    - dissolveFolders：是否先把选中页已有文件夹拆开再整理（用户提到解散/拆开/重新全部分类时填 true）。
+    - dissolveFolders：是否先把选中页已有文件夹拆开再整理（用户提到解散/拆开/重新全部分类时填 true；如果本次应用列表包含原本在文件夹里的 App，也就是开关“同时拆开并整理已有文件夹”已开启，也必须填 true）。
     - folders：只能使用下方列表里存在的数字编号，每个编号最多出现一次，文件夹名不超过 12 个字符。
 
     关于页数与容量（重要）：
@@ -633,6 +706,10 @@ final class HomeOrganizerStore {
             throw HomeOrganizerError.io("请至少选择一页桌面。")
         }
         let sortedSelected = selectedSet.sorted()
+        log("plan action=\(plan.action.rawValue) descending=\(plan.descending) dissolve=\(plan.dissolveFolders) pages=\(sortedSelected) newFolders=\(plan.folders.count)")
+        if !plan.folders.isEmpty {
+            log("new folders: " + plan.folders.map { "\($0.name)(\($0.apps.count))" }.joined(separator: ", "))
+        }
 
         // Pull everything off the selected pages into one pool. Widgets and (unless dissolving)
         // existing folders travel with the apps, so they get repacked too instead of pinning pages.
@@ -744,12 +821,23 @@ final class HomeOrganizerStore {
         try recordAutoBackup(for: plan, dict: origDict, raw: raw, log: log)
 
         let encoded = try PropertyListSerialization.data(fromPropertyList: nextDict, format: .binary, options: 0)
-        try Hotd0g.writeCreating(iconStatePath, encoded)
-        log("wrote IconState.plist (\(encoded.count)B)")
+        guard encoded.starts(with: Data("bplist00".utf8)),
+              let checkDict = try? StoredFile.dictionary(encoded, at: URL(fileURLWithPath: iconStatePath)),
+              let checkLists = checkDict["iconLists"] as? [[Any]], !checkLists.isEmpty else {
+            throw HomeOrganizerError.conservation(L("Safety check failed: invalid layout structure. Aborted without writing."))
+        }
+        try Hotd0g.writeVerified(iconStatePath, encoded, creating: true)
+        log("wrote + verified IconState.plist (\(encoded.count)B)")
 
-        if (try? Hotd0g.readOptional(desiredIconStatePath)) != nil {
-            try? Hotd0g.writeCreating(desiredIconStatePath, encoded)
-            log("synced DesiredIconState.plist")
+        let existedDesired = ((try? Hotd0g.readOptional(desiredIconStatePath)) ?? nil) != nil
+        log("DesiredIconState existed=\(existedDesired)")
+        if existedDesired {
+            do {
+                try Hotd0g.writeVerified(desiredIconStatePath, encoded, creating: true)
+                log("synced + verified DesiredIconState.plist")
+            } catch {
+                log("failed to sync DesiredIconState.plist: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -758,12 +846,14 @@ final class HomeOrganizerStore {
         guard let raw = try Hotd0g.readOptional(originalBackupPath) else {
             throw HomeOrganizerError.io("未找到初始桌面备份。")
         }
+        _ = try StoredFile.dictionary(raw, at: URL(fileURLWithPath: originalBackupPath))
         try ensureAccess()
-        try Hotd0g.writeCreating(iconStatePath, raw)
-        if let desired = (try? Hotd0g.readOptional(originalDesiredBackupPath)) ?? nil {
-            try? Hotd0g.writeCreating(desiredIconStatePath, desired)
+        try Hotd0g.writeVerified(iconStatePath, raw, creating: true)
+        if let desired = (try? Hotd0g.readOptional(originalDesiredBackupPath)) ?? nil,
+           (try? StoredFile.dictionary(desired, at: URL(fileURLWithPath: originalDesiredBackupPath))) != nil {
+            try? Hotd0g.writeVerified(desiredIconStatePath, desired, creating: true)
         }
-        log("restored initial IconState.plist (\(raw.count)B)")
+        log("restored + verified initial IconState.plist (\(raw.count)B)")
     }
 
     // MARK: - In-Place Layout Snapshots
@@ -834,38 +924,82 @@ final class HomeOrganizerStore {
         try? saveSnapshotsIndex(list)
     }
 
-    // MARK: - Fetch Available Models (/models)
+    // MARK: - Request Helpers (shared by chat + model list)
 
-    func fetchModels(config: OrganizerAPIConfig) async throws -> [String] {
-        var base = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !base.isEmpty, !key.isEmpty else {
-            throw HomeOrganizerError.api("请先填写 Base URL 和 API Key。")
-        }
+    /// Trims whitespace/trailing slashes and drops a trailing `/chat/completions` so callers can append
+    /// their own path (`/chat/completions`, `/models`, custom models path, ...).
+    private func normalizedBaseURL(_ raw: String) -> String {
+        var base = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while base.hasSuffix("/") { base.removeLast() }
         if base.hasSuffix("/chat/completions") {
             base = String(base.dropLast("/chat/completions".count))
         }
-        guard let url = URL(string: "\(base)/models") else {
-            throw HomeOrganizerError.api("API 地址格式无效。")
+        return base
+    }
+
+    private static func isValidHeaderName(_ name: String) -> Bool {
+        let allowed = CharacterSet(charactersIn: "!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        return !name.isEmpty && name.unicodeScalars.allSatisfy { allowed.contains($0) }
+    }
+
+    /// Applies the default Authorization header, then every enabled custom header (which may override it),
+    /// and the configured request timeout.
+    private func applyRequestHeaders(_ req: inout URLRequest, config: OrganizerAPIConfig) {
+        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        for header in config.customHeaders where header.enabled {
+            let name = header.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard Self.isValidHeaderName(name) else { continue }
+            let value = header.value
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "\r", with: " ")
+                .replacingOccurrences(of: "\n", with: " ")
+            req.setValue(value, forHTTPHeaderField: name)
+        }
+        req.timeoutInterval = config.effectiveTimeout
+    }
+
+    // MARK: - Fetch Available Models (/models)
+
+    func fetchModels(config: OrganizerAPIConfig) async throws -> [String] {
+        let rawBase = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawBase.isEmpty, !key.isEmpty else {
+            throw HomeOrganizerError.api(L("Enter Base URL and API Key first."))
+        }
+        let base = normalizedBaseURL(rawBase)
+        let path = config.modelsPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerPath = path.lowercased()
+        let urlString: String
+        if lowerPath.hasPrefix("http://") || lowerPath.hasPrefix("https://") {
+            urlString = path
+        } else {
+            let suffix = path.isEmpty ? "/models" : (path.hasPrefix("/") ? path : "/" + path)
+            urlString = base + suffix
+        }
+        guard let url = URL(string: urlString) else {
+            throw HomeOrganizerError.api(L("Invalid API URL."))
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        req.timeoutInterval = 20
-        req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        applyRequestHeaders(&req, config: config)
 
         let (data, response) = try await URLSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             let msg = String(data: data, encoding: .utf8) ?? ""
             throw HomeOrganizerError.api("HTTP \(http.statusCode): \(msg.prefix(160))")
         }
-        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let arr = obj["data"] as? [[String: Any]] else {
-            throw HomeOrganizerError.api("无法解析服务端返回的模型列表。")
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw HomeOrganizerError.api(L("Could not parse model list."))
         }
-        let ids = arr.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }.sorted()
+        // OpenAI-style `{ "data": [{ "id": ... }] }`, with a fallback for `{ "models": [{ "id"/"name": ... }] }`.
+        let arr = (obj["data"] as? [[String: Any]]) ?? (obj["models"] as? [[String: Any]]) ?? []
+        let ids = arr.compactMap { ($0["id"] as? String) ?? ($0["name"] as? String) }.filter { !$0.isEmpty }.sorted()
         guard !ids.isEmpty else {
-            throw HomeOrganizerError.api("服务端未返回可用模型。")
+            if obj["data"] == nil && obj["models"] == nil {
+                throw HomeOrganizerError.api(L("Could not parse model list."))
+            }
+            throw HomeOrganizerError.api(L("No models returned by server."))
         }
         return ids
     }
@@ -917,9 +1051,7 @@ final class HomeOrganizerStore {
             throw HomeOrganizerError.api("请先点击右上角配置 API 地址、密钥和模型。")
         }
 
-        var base = config.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        while base.hasSuffix("/") { base.removeLast() }
-        let endpoint = base.hasSuffix("/chat/completions") ? base : "\(base)/chat/completions"
+        let endpoint = normalizedBaseURL(config.baseURL) + "/chat/completions"
         guard let url = URL(string: endpoint) else {
             throw HomeOrganizerError.api("API 地址格式无效。")
         }
@@ -974,77 +1106,123 @@ final class HomeOrganizerStore {
         var body: [String: Any] = [
             "model": modelID,
             "messages": messages,
-            "stream": true,
+            "stream": config.streamEnabled,
         ]
-        // DeepSeek reasoner & o1/o3 models may reject or ignore temperature; omit for reasoner models
+        // Explicit advanced temperature overrides the default. DeepSeek reasoner & o1/o3 models may
+        // reject or ignore temperature, so the default is omitted for them.
         let lowerModel = modelID.lowercased()
-        if !lowerModel.contains("reasoner") && !lowerModel.hasPrefix("o1") && !lowerModel.hasPrefix("o3") {
+        if let temperature = config.temperature {
+            body["temperature"] = temperature
+        } else if !lowerModel.contains("reasoner") && !lowerModel.hasPrefix("o1") && !lowerModel.hasPrefix("o3") {
             body["temperature"] = 0.3
+        }
+        if let topP = config.topP {
+            body["top_p"] = topP
+        }
+        if let maxTokens = config.maxTokens {
+            body["max_tokens"] = maxTokens
+        }
+        // Extra body JSON is merged last so it can override any field above (e.g. reasoning effort,
+        // response_format, temperature for exotic models, ...).
+        let extraJSON = config.extraBodyJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !extraJSON.isEmpty {
+            guard let extraData = extraJSON.data(using: .utf8),
+                  let extraObj = try? JSONSerialization.jsonObject(with: extraData, options: [.fragmentsAllowed]) as? [String: Any] else {
+                throw HomeOrganizerError.api(L("Extra body JSON must be a JSON object."))
+            }
+            for (k, v) in extraObj {
+                body[k] = v
+            }
         }
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
-        req.timeoutInterval = 150
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(config.apiKey.trimmingCharacters(in: .whitespacesAndNewlines))", forHTTPHeaderField: "Authorization")
+        applyRequestHeaders(&req, config: config)
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (bytes, response) = try await URLSession.shared.bytes(for: req)
-        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            var errText = ""
-            for try await line in bytes.lines {
-                errText += line
-                if errText.count > 300 { break }
-            }
-            throw HomeOrganizerError.api("HTTP \(http.statusCode): \(errText.prefix(200))")
-        }
 
         var accumulatedContent = ""
         var accumulatedReasoning = ""
-        var nonSSELines: [String] = []
-        var sawSSE = false
 
-        for try await line in bytes.lines {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty { continue }
-            guard trimmed.hasPrefix("data:") else {
-                if !sawSSE { nonSSELines.append(trimmed) }
-                continue
+        if config.streamEnabled {
+            let (bytes, response) = try await URLSession.shared.bytes(for: req)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                var errText = ""
+                for try await line in bytes.lines {
+                    errText += line
+                    if errText.count > 300 { break }
+                }
+                throw HomeOrganizerError.api("HTTP \(http.statusCode): \(errText.prefix(200))")
             }
-            sawSSE = true
-            let payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-            if payload == "[DONE]" { break }
-            guard let data = payload.data(using: .utf8),
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+
+            var nonSSELines: [String] = []
+            var sawSSE = false
+
+            for try await line in bytes.lines {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { continue }
+                guard trimmed.hasPrefix("data:") else {
+                    if !sawSSE { nonSSELines.append(trimmed) }
+                    continue
+                }
+                sawSSE = true
+                let payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+                if payload == "[DONE]" { break }
+                guard let data = payload.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let choices = obj["choices"] as? [[String: Any]],
+                      let delta = choices.first?["delta"] as? [String: Any] else {
+                    continue
+                }
+                let rChunk = (delta["reasoning_content"] as? String)
+                    ?? (delta["reasoning"] as? String)
+                    ?? ""
+                let cChunk = (delta["content"] as? String) ?? ""
+
+                if !rChunk.isEmpty || !cChunk.isEmpty {
+                    accumulatedReasoning += rChunk
+                    accumulatedContent += cChunk
+                    let split = Self.extractThinking(from: accumulatedContent, explicitReasoning: accumulatedReasoning)
+                    onStreamUpdate(split.reasoning, split.cleanContent)
+                }
+            }
+
+            // Fallback if a proxy returned non-streaming JSON despite stream=true
+            if !sawSSE && accumulatedContent.isEmpty && !nonSSELines.isEmpty {
+                let joined = nonSSELines.joined(separator: "\n")
+                if let data = joined.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let choices = obj["choices"] as? [[String: Any]],
+                   let message = choices.first?["message"] as? [String: Any] {
+                    accumulatedReasoning = (message["reasoning_content"] as? String)
+                        ?? (message["reasoning"] as? String)
+                        ?? ""
+                    accumulatedContent = (message["content"] as? String) ?? ""
+                }
+            }
+        } else {
+            // Non-streaming mode (stream: false): parse a single JSON response.
+            let (data, response) = try await URLSession.shared.data(for: req)
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+                let msg = String(data: data, encoding: .utf8) ?? ""
+                throw HomeOrganizerError.api("HTTP \(http.statusCode): \(msg.prefix(200))")
+            }
+            guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let choices = obj["choices"] as? [[String: Any]],
-                  let delta = choices.first?["delta"] as? [String: Any] else {
-                continue
+                  let first = choices.first else {
+                let msg = String(data: data, encoding: .utf8) ?? ""
+                throw HomeOrganizerError.api(L("Could not parse AI response.") + (msg.isEmpty ? "" : ": \(msg.prefix(160))"))
             }
-            let rChunk = (delta["reasoning_content"] as? String)
-                ?? (delta["reasoning"] as? String)
-                ?? ""
-            let cChunk = (delta["content"] as? String) ?? ""
-
-            if !rChunk.isEmpty || !cChunk.isEmpty {
-                accumulatedReasoning += rChunk
-                accumulatedContent += cChunk
-                let split = Self.extractThinking(from: accumulatedContent, explicitReasoning: accumulatedReasoning)
-                onStreamUpdate(split.reasoning, split.cleanContent)
-            }
-        }
-
-        // Fallback if a proxy returned non-streaming JSON despite stream=true
-        if !sawSSE && accumulatedContent.isEmpty && !nonSSELines.isEmpty {
-            let joined = nonSSELines.joined(separator: "\n")
-            if let data = joined.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let choices = obj["choices"] as? [[String: Any]],
-               let message = choices.first?["message"] as? [String: Any] {
+            if let message = first["message"] as? [String: Any] {
                 accumulatedReasoning = (message["reasoning_content"] as? String)
                     ?? (message["reasoning"] as? String)
                     ?? ""
                 accumulatedContent = (message["content"] as? String) ?? ""
+            } else if let text = first["text"] as? String {
+                accumulatedContent = text
             }
+            let split = Self.extractThinking(from: accumulatedContent, explicitReasoning: accumulatedReasoning)
+            onStreamUpdate(split.reasoning, split.cleanContent)
         }
 
         let finalSplit = Self.extractThinking(from: accumulatedContent, explicitReasoning: accumulatedReasoning)
@@ -1389,6 +1567,14 @@ final class HomeOrganizerModel: ObservableObject {
                         }
                     }
                 )
+                // The switch means the AI was given the contents of existing
+                // folders. Apply the plan as if the user asked to dissolve them,
+                // even when the model forgot to set dissolveFolders itself.
+                if includeFolders, let plan = res.plan {
+                    var amended = plan
+                    amended.dissolveFolders = true
+                    return .success((res.reply, res.reasoning, amended, res.options))
+                }
                 return .success(res)
             } catch {
                 return .failure(error)
@@ -1408,6 +1594,7 @@ final class HomeOrganizerModel: ObservableObject {
 
         switch result {
         case .success(let (reply, reasoning, plan, options)):
+            FacetLog.shared.append("[organizer] AI parsed: action=\(plan?.action.rawValue ?? "none"), folders=\(plan?.folders.count ?? 0), reply=\(reply.prefix(80))")
             var msg = OrganizerChatMessage(isUser: false, text: reply, reasoning: reasoning, plan: plan, thinkingSeconds: secs, options: options)
             if let plan {
                 msg.previewPages = HomeOrganizerStore.simulatePreviewPages(plan: plan, currentPages: pages)

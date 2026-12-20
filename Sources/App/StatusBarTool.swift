@@ -11,15 +11,26 @@ struct StatusBarTool: View {
 
     var body: some View {
         List {
+            StatusPresets()
             Section {
                 Toggle("运营商名称", isOn: $model.config.carrierOn)
                 if model.config.carrierOn {
                     TextField("运营商文字", text: $model.config.carrier)
                         .textInputAutocapitalization(.never)
                 }
-                Toggle("副卡名称", isOn: $model.config.secondaryCarrierOn)
+                Toggle(L("Cellular label"), isOn: $model.config.carrierBadgeOn)
+                if model.config.carrierBadgeOn {
+                    TextField(L("Label text (empty to hide)"), text: $model.config.carrierBadge)
+                        .textInputAutocapitalization(.never)
+                }
+                Toggle(L("Second SIM name"), isOn: $model.config.secondaryCarrierOn)
                 if model.config.secondaryCarrierOn {
                     TextField("运营商文字", text: $model.config.secondaryCarrier)
+                        .textInputAutocapitalization(.never)
+                }
+                Toggle(L("Second SIM label"), isOn: $model.config.secondaryCarrierBadgeOn)
+                if model.config.secondaryCarrierBadgeOn {
+                    TextField(L("Label text (empty to hide)"), text: $model.config.secondaryCarrierBadge)
                         .textInputAutocapitalization(.never)
                 }
                 if model.usesArchive {
@@ -45,7 +56,11 @@ struct StatusBarTool: View {
             } header: {
                 Text("运营商")
             } footer: {
-                Text("覆盖状态栏里显示的运营商名称。副卡只在双卡设备上显示。")
+                if model.usesArchive {
+                    Text(L("Override the cellular name and SIM label shown in the status bar. Leave the label empty to hide it. On iOS 27+, enabling an override for a SIM replaces its entire cellular entry."))
+                } else {
+                    Text(L("Override the cellular name and SIM label shown in the status bar. Leave the label empty to hide it. The second SIM only appears on a dual-SIM device."))
+                }
             }
 
             Section {
