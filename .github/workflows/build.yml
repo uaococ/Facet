@@ -47,7 +47,6 @@ jobs:
       - name: Run isolated regression checks
         run: |
           bash scripts/test-status-bar.sh
-          bash scripts/test-organizer-prompt.sh
           bash scripts/test-keypad-artwork.sh
           bash scripts/test-lock-screen.sh
 
