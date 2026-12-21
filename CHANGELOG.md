@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG_ZH-CN.md)
 
+## [0.2.6-20261221.3] - 2026-12-21
+
+### Removed
+
+- **Removed the Liquid Glass, AI Home Organizer, and CarPlay Wallpaper tools**: entries and code deleted together (about 5,100 lines). The CarPlay and Liquid Glass Gestalt switches on the WQ tab are unaffected.
+
 ## [0.2.6-20261221.2] - 2026-12-21
 
 ### Removed

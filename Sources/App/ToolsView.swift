@@ -21,9 +21,6 @@ struct ToolsView: View {
             ToolEntry(icon: "slider.horizontal.3",
                       title: "系统调整",
                       destination: AnyView(SpringBoardTool(domains: [.springboard, .globalPreferences, .coreAnimation, .pasteboard, .accessibility, .safari, .softwareUpdateServices, .mobileSoftwareUpdate, .coreMotion, .chronod], titleKey: "系统调整"))),
-            ToolEntry(icon: "drop.halffull",
-                      title: "Liquid Glass",
-                      destination: AnyView(LiquidGlassTool())),
             ToolEntry(icon: "dot.radiowaves.left.and.right",
                       title: "AirDrop",
                       destination: AnyView(AirDropTool())),
@@ -39,9 +36,6 @@ struct ToolsView: View {
             ToolEntry(icon: "creditcard",
                       title: "钱包卡面",
                       destination: AnyView(WalletCardTool())),
-            ToolEntry(icon: "sparkles",
-                      title: "AI 整理桌面",
-                      destination: AnyView(HomeOrganizerTool())),
             ToolEntry(icon: "app.badge",
                       title: "应用红点角标",
                       destination: AnyView(BadgeTool())),
@@ -51,9 +45,6 @@ struct ToolsView: View {
             ToolEntry(icon: "circle.grid.3x3.fill",
                       title: "锁屏密码主题",
                       destination: AnyView(LockScreenTool(refreshSpringBoard: { model.confirmRespring(title: "确认一键刷新SpringBoard？") }))),
-            ToolEntry(icon: "car.fill",
-                      title: "CarPlay 壁纸",
-                      destination: AnyView(CarPlayWallpaperTool())),
         ]
     }
 

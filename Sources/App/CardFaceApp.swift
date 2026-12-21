@@ -13,7 +13,6 @@ struct FacetApp: App {
     @StateObject private var tones = ToneModel()
     @StateObject private var iconTheme = IconThemeModel()
     @StateObject private var badges = BadgeModel()
-    @StateObject private var homeOrganizer = HomeOrganizerModel()
 
     init() {
         Hotd0g.consumeSavedTokens()
@@ -28,7 +27,6 @@ struct FacetApp: App {
                 .environmentObject(tones)
                 .environmentObject(iconTheme)
                 .environmentObject(badges)
-                .environmentObject(homeOrganizer)
         }
     }
 }
