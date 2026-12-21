@@ -18,35 +18,7 @@ struct LiquidGlassSwitch: Identifiable {
 }
 
 enum LiquidGlassCatalog {
-    static let specularSwitches: [LiquidGlassSwitch] = [
-        .init(key: "SBDisableDockSpecular", companionKeys: [],
-              titleKey: "Remove Dock rim highlight only",
-              detailKey: "Strips the bright specular border on the Home Screen Dock while keeping its translucent Liquid Glass refraction."),
-        .init(key: "SBDisableFolderSpecular", companionKeys: [],
-              titleKey: "Remove folder rim highlight only",
-              detailKey: "Strips the specular highlight rim on Home Screen folders while keeping glass blur."),
-        .init(key: "SBDisableWidgetSpecular", companionKeys: [],
-              titleKey: "Remove widget rim highlight only",
-              detailKey: "Strips the specular highlight rim around Home Screen widgets."),
-        .init(key: "SBDisableSpecularEverywhere",
-              companionKeys: ["SBDisableSpecularEverywhereUsingLSSAssertion"],
-              titleKey: "Remove specular highlights everywhere",
-              detailKey: "Suppresses Liquid Glass specular shine rims across all SpringBoard surfaces."),
-        .init(key: "SBExcludeAllClearGlassShadows", companionKeys: [],
-              titleKey: "Remove clear glass drop shadows",
-              detailKey: "Removes the dark drop shadows behind clear Liquid Glass elements."),
-    ]
-
     static let surfaceSwitches: [LiquidGlassSwitch] = [
-        .init(key: "SBDisableGlassDock", companionKeys: [],
-              titleKey: "Disable Liquid Glass Dock",
-              detailKey: "Reverts the Home Screen Dock from Liquid Glass back to the classic frosted blur bar."),
-        .init(key: "SBUseFlatIconsEverywhere", companionKeys: [],
-              titleKey: "Flat Home Screen icons",
-              detailKey: "Disables layered glass sheen on app icons across the Home Screen."),
-        .init(key: "SBDisallowGlassLockScreen", companionKeys: [],
-              titleKey: "Disable glass on Lock Screen",
-              detailKey: "Turns off Liquid Glass styling across Lock Screen controls."),
         .init(key: "UISolariumForceFallback", companionKeys: ["SolariumForceFallback"],
               titleKey: "Frosted gray fallback material",
               detailKey: "Replaces refractive Liquid Glass surfaces with a solid translucent gray fallback."),
@@ -69,7 +41,7 @@ enum LiquidGlassCatalog {
     ]
 
     static var allSwitches: [LiquidGlassSwitch] {
-        specularSwitches + surfaceSwitches + appSwitches
+        surfaceSwitches + appSwitches
     }
 }
 
@@ -275,26 +247,15 @@ struct LiquidGlassTool: View {
                 LiquidGlassLivePreview(
                     disabled: model.toggles["com.apple.SwiftUI.DisableSolarium"] ?? false,
                     fallbackGray: model.toggles["UISolariumForceFallback"] ?? false,
-                    dockGlassOff: model.toggles["SBDisableGlassDock"] ?? false,
-                    dockSpecularOff: (model.toggles["SBDisableDockSpecular"] ?? false)
-                        || (model.toggles["SBDisableSpecularEverywhere"] ?? false),
-                    globalSpecularOff: model.toggles["SBDisableSpecularEverywhere"] ?? false,
-                    shadowsOff: model.toggles["SBExcludeAllClearGlassShadows"] ?? false,
+                    dockGlassOff: false,
+                    dockSpecularOff: false,
+                    globalSpecularOff: false,
+                    shadowsOff: false,
                     rimAlpha: model.customSpecularOpacity ? model.specularOpacity : 0.38
                 )
                 .listRowInsets(EdgeInsets())
             } header: {
                 Text(L("Live Preview"))
-            }
-
-            Section {
-                ForEach(LiquidGlassCatalog.specularSwitches) { item in
-                    switchRow(item)
-                }
-            } header: {
-                Text(L("Per-Surface Rim Highlights"))
-            } footer: {
-                Text(L("Verified in iOS 27 SpringBoardFoundation: strip bright specular edges per surface without losing glass refraction."))
             }
 
             Section {

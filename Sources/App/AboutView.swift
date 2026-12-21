@@ -48,7 +48,7 @@ struct AboutView: View {
     }
 
     private var footer: some View {
-        Text("版本：\(Brand.version) (\(Brand.build))")
+        Text("版本：\(Brand.version)")
             .font(.caption)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)

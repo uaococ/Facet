@@ -2,6 +2,13 @@
 
 English | [简体中文](CHANGELOG_ZH-CN.md)
 
+## [0.2.6-20261221.2] - 2026-12-21
+
+### Removed
+
+- **Removed 26 switches that require writing `com.apple.springboard.plist`**: that file is unwritable for sandboxed builds on iOS 27, so those switches (Dynamic Island / Lock Screen / Power, the new System Tweaks, and the Home Screen Liquid Glass switches) never took effect. Liquid Glass keeps its in-app control switches and highlight intensity tuning.
+- **About page version no longer shows the build number in parentheses** (the internal build number is unchanged).
+
 ## [0.2.6-20261221.1] - 2026-12-21
 
 Merged upstream Facet v0.2.6 in full, regrouped the Tools page into three connected card groups, and kept this fork's customizations (WQ/Gestalt tab, `com.wq.hotd0g`, App Group entitlement, iOS 26 minimum, simplified Simplified-Chinese UI, respring confirmation). Upstream changes:
