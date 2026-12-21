@@ -24,9 +24,6 @@ struct ToolsView: View {
             ToolEntry(icon: "dot.radiowaves.left.and.right",
                       title: "AirDrop",
                       destination: AnyView(AirDropTool())),
-            ToolEntry(icon: "applewatch.radiowaves.left.and.right",
-                      title: "Watch 配对",
-                      destination: AnyView(WatchPairingTool())),
         ]
     }
 

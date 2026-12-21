@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG_ZH-CN.md)
 
+## [0.2.6-20261221.4] - 2026-12-21
+
+### Removed
+
+- **Removed the Watch Pairing tool**: entry and code deleted together.
+
 ## [0.2.6-20261221.3] - 2026-12-21
 
 ### Removed

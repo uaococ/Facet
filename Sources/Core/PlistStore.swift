@@ -26,7 +26,6 @@ enum PlistDomain: String, CaseIterable {
     case softwareUpdateServices = "com.apple.softwareupdateservicesd"
     case mobileSoftwareUpdate = "com.apple.MobileSoftwareUpdate"
     case sharingd = "com.apple.sharingd"
-    case nanoRegistry = "com.apple.NanoRegistry"
     case coreMotion = "com.apple.coremotion"
     case chronod = "com.apple.chronod"
 
@@ -42,7 +41,7 @@ enum PlistDomain: String, CaseIterable {
             return .relaunchApp("Safari")
         case .springboard, .globalPreferences, .uiKit, .coreAnimation, .chronod:
             return .respring
-        case .nanoRegistry, .pasteboard, .coreMotion:
+        case .pasteboard, .coreMotion:
             return .rebootDaemon
         }
     }
