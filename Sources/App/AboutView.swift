@@ -309,7 +309,7 @@ struct DiagnosticsView: View {
                 return Int(line[range.upperBound...].trimmingCharacters(in: .whitespaces))
             }
             .reduce(0, +)
-        lines.append("✓ 系统调整（可访问，已写入 \(writtenTotal) 项设置）")
+        lines.append("✓ 系统调整（可访问，当前已更改 \(writtenTotal) 项设置）")
         if has(bar, "read failed") {
             lines.append("✗ 状态栏（不可访问，读取失败）")
         } else if has(bar, "carrier=") {
