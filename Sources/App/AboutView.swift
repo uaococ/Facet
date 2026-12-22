@@ -303,9 +303,13 @@ struct DiagnosticsView: View {
         lines.append("")
         let walletOK = !(has(wallet, "grant(") && !has(wallet, "= ok"))
         lines.append("\(walletOK ? "✓" : "✗") 钱包目录（\(walletOK ? "可访问" : "不可访问")）")
-        let written = board.split(separator: "\n").filter { $0.contains("written=") }
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        lines.append("✓ 系统调整（可访问，\(written.isEmpty ? "未写入" : written.joined(separator: "，"))）")
+        let writtenTotal = board.split(separator: "\n")
+            .compactMap { line -> Int? in
+                guard let range = line.range(of: "written=") else { return nil }
+                return Int(line[range.upperBound...].trimmingCharacters(in: .whitespaces))
+            }
+            .reduce(0, +)
+        lines.append("✓ 系统调整（可访问，已写入 \(writtenTotal) 项设置）")
         if has(bar, "read failed") {
             lines.append("✗ 状态栏（不可访问，读取失败）")
         } else if has(bar, "carrier=") {
