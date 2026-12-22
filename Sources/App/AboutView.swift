@@ -266,13 +266,55 @@ struct DiagnosticsView: View {
         await model.runDiagnostics()
         await springboard.runDiagnostics()
         await statusBar.runDiagnostics()
-        let tone = await Task.detached { ToneStore.shared.diagnostics() }.value
-        text = [
-            "# Wallet", model.diagnostics,
-            "\n# SpringBoard", springboard.diagnostics,
-            "\n# Status Bar", statusBar.diagnostics,
-            "\n# Call Tones", tone,
-        ].joined(separator: "\n")
+        let wallet = model.diagnostics
+        let board = springboard.diagnostics
+        let bar = statusBar.diagnostics
+        text = await Task.detached {
+            Self.simplified(wallet: wallet, board: board, bar: bar)
+        }.value
         running = false
+    }
+
+    /// Short, readable diagnostics: one line per check, including the five
+    /// Token paths with actual read/write access results.
+    private nonisolated static func simplified(wallet: String, board: String, bar: String) -> String {
+        func has(_ text: String, _ needle: String) -> Bool { text.contains(needle) }
+        var lines: [String] = []
+        lines.append("版本 \(Brand.version)（\(Brand.build)）· iOS \(UIDevice.current.systemVersion)")
+        lines.append("签名连接：\(has(wallet, "connect: ok") ? "正常" : "失败")")
+
+        // Token paths: activate first so the check reflects real access.
+        _ = Hotd0g.activateHelper()
+        let paths = Hotd0g.helperRoots + [Hotd0g.mgCachePath]
+        let fm = FileManager.default
+        var okCount = 0
+        var tokenLines: [String] = []
+        for path in paths {
+            let readable = fm.isReadableFile(atPath: path)
+                && ((try? fm.contentsOfDirectory(atPath: path)) != nil)
+            let writable = fm.isWritableFile(atPath: path)
+            if readable && writable { okCount += 1 }
+            tokenLines.append("\(readable && writable ? "✓" : "✗") \(path)（读\(readable ? "✓" : "✗") 写\(writable ? "✓" : "✗")）")
+        }
+        lines.append("")
+        lines.append("Token 路径 \(okCount)/\(paths.count) 可读写")
+        lines.append(contentsOf: tokenLines)
+
+        lines.append("")
+        lines.append("钱包目录：\(has(wallet, "grant(") && !has(wallet, "= ok") ? "不可访问" : "可访问")")
+        let written = board.split(separator: "\n").filter { $0.contains("written=") }
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        lines.append("系统调整写入：\(written.isEmpty ? "无" : written.joined(separator: "，"))")
+        if has(bar, ".archive: absent") {
+            lines.append("状态栏：无覆盖（正常）")
+        } else if has(bar, "carrier=") {
+            let carrier = bar.split(separator: "\n").first { $0.contains("carrier=") } ?? ""
+            lines.append("状态栏：有覆盖 \(carrier)")
+        } else {
+            lines.append("状态栏：\(has(bar, "read failed") ? "读取失败" : "无覆盖")")
+        }
+        let tone = ToneStore.shared
+        lines.append("通话提示音：\(tone.isSilenced() ? "已静音" : "未静音")，\(tone.isLocked() ? "已锁定" : "未锁定")，\(tone.hasBackup ? "有备份" : "无备份")")
+        return lines.joined(separator: "\n")
     }
 }
