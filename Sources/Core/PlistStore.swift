@@ -222,9 +222,6 @@ final class PlistStore {
     @discardableResult
     func write(_ domain: PlistDomain, changes: [String: Any?], log: (String) -> Void) throws -> Bool {
         guard !changes.isEmpty else { return false }
-        for (key, value) in changes {
-            FacetLog.shared.append("[prefs] set \(key) = \(value.map { "\($0)" } ?? "<remove>") in \(domain.fileName)")
-        }
         try writeFileFallback(domain, changes: changes, captureOriginals: true, log: log)
         return domain.activation == .respring
     }
@@ -288,7 +285,6 @@ final class PlistStore {
             )
         }
         postDarwinNotifications(for: domain)
-        FacetLog.shared.append("[prefs] wrote + verified + synced cfprefsd for \(changes.count) key(s) in \(domain.fileName)")
         log("wrote + verified + synced cfprefsd (\(changes.count) key(s)) in \(domain.fileName)")
     }
 

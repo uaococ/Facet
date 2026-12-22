@@ -160,7 +160,6 @@ final class ToneStore {
     }
 
     func silence(log: (String) -> Void) throws {
-        FacetLog.shared.append("[tones] silence requested")
         if isLocked() { throw ToneStoreError.locked }
         try backupIfNeeded(log)
         var silencedCount = 0
@@ -183,7 +182,6 @@ final class ToneStore {
     }
 
     func restore(log: (String) -> Void) throws {
-        FacetLog.shared.append("[tones] restore requested")
         if isLocked() { throw ToneStoreError.locked }
         migrateLegacyIfNeeded()
         // Check every available original before starting a potentially partial restore.

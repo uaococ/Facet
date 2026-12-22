@@ -204,14 +204,8 @@ enum Hotd0g {
             return MGCacheAccess(token: "", mode: "unsandboxed")
         }
         let result = dict(hd_cache_issue_token())
-        if let lines = result["lines"] as? [String] {
-            for line in lines {
-                FacetLog.shared.append("[mgcache] " + line)
-            }
-        }
         guard result["ok"] as? Bool == true,
               let token = result["token"] as? String, !token.isEmpty else {
-            FacetLog.shared.append("[mgcache] token acquisition failed")
             return nil
         }
         tokenLock.lock()
@@ -620,18 +614,4 @@ enum Hotd0g {
         }
     }
 
-    private static var loggerInstalled = false
-    static func installLogger() {
-        withTransportLock {
-            guard !loggerInstalled else { return }
-            loggerInstalled = true
-            hd_set_logger { _, message in
-                // The callback can arrive on an XPC thread while another thread
-                // holds transportLock. Keep logging independent of that lock;
-                // append enqueues its UI update without waiting for the main actor.
-                guard let message else { return }
-                FacetLog.shared.append("[hotd0g] " + String(cString: message))
-            }
-        }
-    }
 }

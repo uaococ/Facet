@@ -117,10 +117,8 @@ final class CardStore {
             passesRoot = (root as NSString).deletingLastPathComponent
             accessMethod = "hotd0g · AirBeep shim"
             migrateLegacyBackupsIfNeeded(to: root)
-            FacetLog.shared.append("[wallet] grant \(root) via \(accessMethod)")
             return root
         }
-        FacetLog.shared.append("[wallet] lease failed: " + failures.joined(separator: " | "))
         throw CardStoreError.lease(failures.joined(separator: " | "))
     }
 
@@ -156,9 +154,7 @@ final class CardStore {
             ))
         }
         if cards.isEmpty { throw CardStoreError.noCards }
-        FacetLog.shared.append("[wallet] scan: \(cards.count) pass(es) in \(root)")
         for card in cards {
-            FacetLog.shared.append("[wallet] \(card.displayName) · \(card.id.prefix(10)) · art=\(card.artworkHash.prefix(10))")
         }
         return cards
     }
@@ -187,7 +183,6 @@ final class CardStore {
         }
         var skins: [String: Data] = [:]
         for item in plan { skins[item.name] = item.data }
-        FacetLog.shared.append("[wallet] apply → \(card.displayName)")
         log("按卡内现有文件生成 \(skins.count) 个卡面：\(skins.keys.sorted().joined(separator: ", "))")
 
         // 只保留第一次原始备份：已有备份时不再生成，旧的多份只留最早一份。

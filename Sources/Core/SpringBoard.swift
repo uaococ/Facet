@@ -328,7 +328,6 @@ final class SpringBoardModel: ObservableObject {
         state = snapshot
         baseline = snapshot
         loaded = true
-        FacetLog.shared.append("[springboard] loaded \(snapshot.count) toggles from system plists")
     }
 
     func apply(domains: Set<PlistDomain> = Set(PlistDomain.allCases)) async {

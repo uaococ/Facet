@@ -485,17 +485,14 @@ func mgIsDangerousCacheExtraKey(_ key: String) -> String? {
 func mgEnsureCacheWriteAccess() -> (Bool, Int64, String) {
     let cacheDir = MGURL.fsGestaltURL.deletingLastPathComponent()
     if let access = Hotd0g.acquireMGCacheToken() {
-        FacetLog.shared.append("[mg] route=hotd0g/splork mode=\(access.mode)")
         return (true, 0, "hotd0g/splork")
     }
     let os = ProcessInfo.processInfo.operatingSystemVersion
     let worseQueryAvailable = os.majorVersion < 27 || (os.majorVersion == 27 && os.minorVersion <= 2)
     if worseQueryAvailable {
         let res = wq.grantAccess(path: cacheDir.path)
-        FacetLog.shared.append("[mg] route=worse_query ok=\(res.0) code=\(res.1)")
         return res
     }
-    FacetLog.shared.append("[mg] route=hotd0g/splork failed; worse_query unavailable on iOS \(os.majorVersion).\(os.minorVersion)")
     let writable = FileManager.default.isWritableFile(atPath: MGURL.fsGestaltURL.path)
     return (writable, -2, "MobileGestalt Token 获取失败")
 }

@@ -17,7 +17,6 @@ final class LineCollector: @unchecked Sendable {
     func add(_ line: String) {
         lock.lock(); lines.append(line); lock.unlock()
         NSLog("[Facet] %@", line)
-        FacetLog.shared.append("[\(tag)] \(line)")
     }
 
     var snapshot: [String] {
@@ -46,7 +45,6 @@ final class AppModel: ObservableObject {
     /// Present the respring view (direct trigger, no waiting wrapper).
     func respring() {
         guard !isRespringing else { return }
-        FacetLog.shared.append("[springboard] respring requested")
         isRespringing = true
     }
 
@@ -55,11 +53,7 @@ final class AppModel: ObservableObject {
 
     func bootstrap() async {
         guard cards.isEmpty else { return }
-        Hotd0g.installLogger()
-        FacetLog.shared.append("[app] Facet \(Brand.version) (\(Brand.build)) · iOS \(UIDevice.current.systemVersion) · \(UIDevice.current.model)")
-        FacetLog.shared.append("[app] signing: " + Hotd0g.signingSummary())
         if Hotd0g.bundleMismatch() {
-            FacetLog.shared.append("[app] the signature application-identifier belongs to another app; siriactionsd will refuse XPC (4097)")
             alertMessage = "签名证书与 Bundle ID 不匹配，系统服务拒绝了 XPC 连接。签名时请将 Bundle ID 修改为与证书一致的 App ID，或使用 SideStore / AltStore / LiveContainer / 通配符证书重新签名。"
         }
         await rescan(showSpinner: cards.isEmpty)
@@ -81,7 +75,6 @@ final class AppModel: ObservableObject {
         if mode == "statusbar" || mode == "all" {
             let diag: String = await Task.detached { StatusBarStore.shared.diagnostics() }.value
             NSLog("[Facet] statusBar diagnostics:\n%@", diag)
-            FacetLog.shared.append("[selftest] statusbar:\n\(diag)")
         }
         if mode == "statuswrite" {
             var cfg = StatusBarConfig()
@@ -98,7 +91,6 @@ final class AppModel: ObservableObject {
                 }
             }.value
             NSLog("[Facet] statuswrite %@", result)
-            FacetLog.shared.append("[selftest] statuswrite \(result)")
         }
         if mode == "statusread" {
             let desc: String = await Task.detached(priority: .userInitiated) {
@@ -123,7 +115,6 @@ final class AppModel: ObservableObject {
                 return parts.joined(separator: " | ")
             }.value
             NSLog("[Facet] statusread %@", desc)
-            FacetLog.shared.append("[selftest] statusread \(desc)")
         }
         if mode == "statusrestore" {
             let result: String = await Task.detached(priority: .userInitiated) {
@@ -138,7 +129,6 @@ final class AppModel: ObservableObject {
                 }
             }.value
             NSLog("[Facet] statusrestore %@", result)
-            FacetLog.shared.append("[selftest] statusrestore \(result)")
         }
         if mode == "statusbars" {
             let bars = Int(env["FACET_BARS"] ?? "4") ?? 4
@@ -158,7 +148,6 @@ final class AppModel: ObservableObject {
                 }
             }.value
             NSLog("[Facet] statusbars %@", result)
-            FacetLog.shared.append("[selftest] statusbars \(result)")
         }
         if mode == "statuscopy" {
             let result: String = await Task.detached(priority: .userInitiated) {
@@ -173,7 +162,6 @@ final class AppModel: ObservableObject {
                 }
             }.value
             NSLog("[Facet] statuscopy %@", result)
-            FacetLog.shared.append("[selftest] statuscopy \(result)")
         }
         if mode == "tone" || mode == "all" {
             let diag: String = await Task.detached { ToneStore.shared.diagnostics() }.value
@@ -242,10 +230,8 @@ final class AppModel: ObservableObject {
         case .success(let cards):
             self.cards = cards
             self.errorText = nil
-            FacetLog.shared.append("[wallet] scan: \(cards.count) cards via \(store.accessMethod)")
         case .failure(let error):
             self.errorText = error.localizedDescription
-            FacetLog.shared.append("[wallet] scan failed: \(error.localizedDescription)")
         }
         backups = await Task.detached { store.backups() }.value
     }

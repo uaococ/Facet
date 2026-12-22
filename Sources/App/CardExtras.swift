@@ -616,7 +616,6 @@ enum SkinPackStore {
             try data.write(to: directory.appendingPathComponent(pack.id + ".json"), options: .atomic)
             return true
         } catch {
-            FacetLog.shared.append("[packs] save failed: \(error.localizedDescription)")
             return false
         }
     }
