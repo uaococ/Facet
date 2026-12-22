@@ -30,9 +30,5 @@
 __attribute__((swift_attr("nonisolated")))
 NSDictionary *hd_cache_issue_token(void);
 
-NSDictionary *hd_cache_read_info(void);
-NSDictionary *hd_cache_rw_test(void);
-NSDictionary *hd_cache_write_region(NSString *code);
-NSDictionary *hd_cache_restore_backup(void);
 
 #endif /* CacheTokenAccess_h */
