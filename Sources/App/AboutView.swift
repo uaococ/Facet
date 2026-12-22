@@ -305,17 +305,17 @@ struct DiagnosticsView: View {
         lines.append("\(walletOK ? "✓" : "✗") 钱包目录（\(walletOK ? "可访问" : "不可访问")）")
         let written = board.split(separator: "\n").filter { $0.contains("written=") }
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        lines.append("✓ 系统调整（\(written.isEmpty ? "未写入" : written.joined(separator: "，"))）")
+        lines.append("✓ 系统调整（可访问，\(written.isEmpty ? "未写入" : written.joined(separator: "，"))）")
         if has(bar, "read failed") {
-            lines.append("✗ 状态栏（读取失败）")
+            lines.append("✗ 状态栏（不可访问，读取失败）")
         } else if has(bar, "carrier=") {
             let carrier = bar.split(separator: "\n").first { $0.contains("carrier=") } ?? ""
-            lines.append("✓ 状态栏（有覆盖 \(carrier)）")
+            lines.append("✓ 状态栏（可访问，有覆盖 \(carrier)）")
         } else {
-            lines.append("✓ 状态栏（无覆盖）")
+            lines.append("✓ 状态栏（可访问，无覆盖）")
         }
         let tone = ToneStore.shared
-        lines.append("✓ 通话提示音（\(tone.isSilenced() ? "已静音" : "未静音")，\(tone.isLocked() ? "已锁定" : "未锁定")，\(tone.hasBackup ? "有备份" : "无备份")）")
+        lines.append("✓ 通话提示音（可访问，\(tone.isSilenced() ? "已静音" : "未静音")，\(tone.isLocked() ? "已锁定" : "未锁定")，\(tone.hasBackup ? "有备份" : "无备份")）")
         return lines.joined(separator: "\n")
     }
 }
