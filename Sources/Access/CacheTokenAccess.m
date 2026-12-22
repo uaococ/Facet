@@ -49,6 +49,9 @@ typedef struct {
 static MGAPI gAPI;
 static BOOL gAPILoaded;
 static NSLock *gAcquireLock;
+static NSString *gCachedMGToken;
+static int64_t gCachedMGHandle = -1;
+static NSString *gCachedMGMode;
 
 static NSLock *MGLock(void) {
     static dispatch_once_t once;
