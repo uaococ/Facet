@@ -13,10 +13,10 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $tab) {
             GestaltTab()
-                .tabItem { Label("WQ", systemImage: "slider.horizontal.3") }
+                .tabItem { Label("MG", systemImage: "slider.horizontal.3") }
                 .tag(0)
             NavigationStack { ToolsView() }
-                .tabItem { Label("hotd0g", systemImage: "square.grid.2x2") }
+                .tabItem { Label("SP", systemImage: "square.grid.2x2") }
                 .tag(1)
         }
         .tint(.blue)

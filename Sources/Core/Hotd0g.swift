@@ -182,7 +182,43 @@ enum Hotd0g {
         "/private/var/mobile/Containers/Data/Application",
         "/private/var/mobile/Media",
         "/private/var/mobile/Library",
+        "/private/var/mobile/Containers/Shared/AppGroup",
     ]
+
+    /// MobileGestalt cache directory, reached through the Splork route
+    /// (CacheTokenAccess) rather than a plain hotd0g grant.
+    static let mgCachePath =
+        "/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache/Library/Caches"
+
+    struct MGCacheAccess {
+        let token: String
+        let mode: String
+    }
+
+    /// Issues and consumes a read-write token for the MobileGestalt cache
+    /// directory via Splork (legacy symlink query on iOS <= 27.2, hotd0g
+    /// parent grant + race on iOS 27.3+). Cached in the shim, so repeat
+    /// calls are cheap. Returns nil when acquisition fails.
+    static func acquireMGCacheToken() -> MGCacheAccess? {
+        if isUnsandboxed {
+            return MGCacheAccess(token: "", mode: "unsandboxed")
+        }
+        let result = dict(hd_cache_issue_token())
+        if let lines = result["lines"] as? [String] {
+            for line in lines {
+                FacetLog.shared.append("[mgcache] " + line)
+            }
+        }
+        guard result["ok"] as? Bool == true,
+              let token = result["token"] as? String, !token.isEmpty else {
+            FacetLog.shared.append("[mgcache] token acquisition failed")
+            return nil
+        }
+        tokenLock.lock()
+        consumedRoots.insert(mgCachePath)
+        tokenLock.unlock()
+        return MGCacheAccess(token: token, mode: result["mode"] as? String ?? "")
+    }
 
     private static let helperTokenDefaultsKey = "Facet.helperToken.v1"
     private static var helperActivatedFlag = false
@@ -216,7 +252,7 @@ enum Hotd0g {
         var succeeded: Bool { !tokens.isEmpty }
     }
 
-    /// Grants the three supported roots and issues transferable read-write
+    /// Grants the supported roots and issues transferable read-write
     /// sandbox-extension tokens that another Bundle ID can consume through
     /// `importTokens(_:)`. Mirrors the activation helper in
     /// YangJiiii/blobswap, so a different Bundle ID (including another Facet
@@ -250,6 +286,19 @@ enum Hotd0g {
             tokens.append(token)
             paths.append(resolved)
         }
+
+        // Fifth root: MobileGestalt cache directory via the Splork route.
+        // Failure here must not sink the other four tokens.
+        if let mg = acquireMGCacheToken(), !mg.token.isEmpty {
+            tokens.append(mg.token)
+            paths.append(mgCachePath)
+        } else if !isUnsandboxed {
+            errors.append(mgCachePath + ": " + "无法签发 MobileGestalt 缓存 Token。")
+        }
+
+        tokenLock.lock()
+        consumedRoots.formUnion(paths)
+        tokenLock.unlock()
 
         let combined = tokens.joined(separator: "\n")
         if !combined.isEmpty {

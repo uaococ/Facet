@@ -10,11 +10,11 @@ import Foundation
 import MachO
 
 let wq = WorseQuery()
-var group = "group.com.wq.hotd0g"
+var group = "group.com.mgsp.facet"
 
 class WorseQuery {
     func getAppGroup() -> String {
-        let defaultGroup = "group.com.wq.hotd0g"
+        let defaultGroup = "group.com.mgsp.facet"
         var signedGroups: [String] = []
 
         if let task = SecTaskCreateFromSelf(nil),

@@ -253,7 +253,7 @@ struct MGOriginalBackupOutcome {
 func mgWriteOriginalBackup(_ data: Data) throws {
     let vaultDir = MGURL.systemVaultGestaltURL.deletingLastPathComponent()
     if !FileManager.default.isWritableFile(atPath: vaultDir.path) {
-        _ = wq.grantAccess(path: vaultDir.path)
+        _ = mgEnsureCacheWriteAccess()
     }
     try data.write(to: MGURL.systemVaultGestaltURL, options: .atomic)
     mgExcludeFromCloudBackup(MGURL.systemVaultGestaltURL)
@@ -340,7 +340,7 @@ func mgEnsureOriginalBackup(liveData: Data) throws -> MGOriginalBackupOutcome {
     let liveDict = (try? PropertyListSerialization.propertyList(from: liveData, options: [], format: nil) as? NSDictionary) ?? [:]
     let vaultDir = MGURL.systemVaultGestaltURL.deletingLastPathComponent()
     if !FileManager.default.isReadableFile(atPath: vaultDir.path) {
-        _ = wq.grantAccess(path: vaultDir.path)
+        _ = mgEnsureCacheWriteAccess()
     }
     if FileManager.default.fileExists(atPath: MGURL.systemVaultGestaltURL.path) {
         return MGOriginalBackupOutcome(hasBackup: true, dirtyWarning: nil)
@@ -370,7 +370,7 @@ func mgExecuteFactoryRestore() -> MGFactoryRestoreOutcome {
     let fm = FileManager.default
     let cacheDir = MGURL.fsGestaltURL.deletingLastPathComponent()
     if !fm.isWritableFile(atPath: cacheDir.path) {
-        let res = wq.grantAccess(path: cacheDir.path)
+        let res = mgEnsureCacheWriteAccess()
         if !res.0 && !fm.isWritableFile(atPath: cacheDir.path) {
             return .failed(reason: "获取 MobileGestalt 目录写入权限失败，请完全退出并重新打开本应用后再试。")
         }
@@ -476,12 +476,38 @@ func mgIsDangerousCacheExtraKey(_ key: String) -> String? {
     return blocked[key]
 }
 
+/// Acquires read-write access to the MobileGestalt cache directory.
+/// Route priority (Tina, 2026-12-22): hotd0g/Splork token first; on failure,
+/// fall back to worse_query only on iOS <= 27.2 (patched in 27.3 beta 2+,
+/// where the token route is the only option). Returns the same shape as
+/// WorseQuery.grantAccess so callers keep their error handling.
+@discardableResult
+func mgEnsureCacheWriteAccess() -> (Bool, Int64, String) {
+    let cacheDir = MGURL.fsGestaltURL.deletingLastPathComponent()
+    if let access = Hotd0g.acquireMGCacheToken() {
+        FacetLog.shared.append("[mg] route=hotd0g/splork mode=\(access.mode)")
+        return (true, 0, "hotd0g/splork")
+    }
+    let os = ProcessInfo.processInfo.operatingSystemVersion
+    let worseQueryAvailable = os.majorVersion < 27 || (os.majorVersion == 27 && os.minorVersion <= 2)
+    if worseQueryAvailable {
+        let res = wq.grantAccess(path: cacheDir.path)
+        FacetLog.shared.append("[mg] route=worse_query ok=\(res.0) code=\(res.1)")
+        return res
+    }
+    FacetLog.shared.append("[mg] route=hotd0g/splork failed; worse_query unavailable on iOS \(os.majorVersion).\(os.minorVersion)")
+    let writable = FileManager.default.isWritableFile(atPath: MGURL.fsGestaltURL.path)
+    return (writable, -2, "MobileGestalt Token 获取失败")
+}
+
 func mgWriteDetailed(_ data: Data, allowVerifiedFactoryRestore: Bool = false) -> (Bool, String) {
     let preCheck = mgValidatePlistData(data)
     guard preCheck.0 else {
         print("(mg) pre-write validation failed: \(preCheck.1)")
         return preCheck
     }
+
+    _ = mgEnsureCacheWriteAccess()
 
     guard let originalBytes = try? Data(contentsOf: MGURL.fsGestaltURL), !originalBytes.isEmpty else {
         let msg = "读取设备当前 MobileGestalt 原始文件失败（文件为空或无权限），已中止写入以保护系统！"

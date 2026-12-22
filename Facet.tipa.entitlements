@@ -15,7 +15,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.wq.hotd0g</string>
+		<string>group.com.mgsp.facet</string>
 	</array>
 	<key>com.apple.private.security.no-sandbox</key>
 	<true/>

@@ -1,5 +1,6 @@
 #import "StatusBar.h"
 #import "Hotd0gShim.h"
+#import "CacheTokenAccess.h"
 #import "../Gestalt/worse_query.h"
 #import "../Gestalt/MGImageReader.h"
 #import <Foundation/Foundation.h>

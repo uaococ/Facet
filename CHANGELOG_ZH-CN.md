@@ -4,9 +4,15 @@
 
 ## [0.2.6-20261222.1] - 2026-12-22
 
+### 新增
+
+- **并入 Splork**：沙盒 Token 激活助手现在签发五个读写 Token——原三个路径外新增 App Group 父目录（`/private/var/mobile/Containers/Shared/AppGroup`）与 MobileGestalt 缓存目录（经 huami1314/Splork：iOS ≤ 27.2 走符号链接查询，iOS 27.3+ 走 hotd0g 父目录授权+竞态）。MG 页 MobileGestalt 写入优先走 hotd0g/Splork Token 路线，仅在 iOS ≤ 27.2 失败时退回 worse_query，iOS 27.3+ worse_query 被封后仍可改 Gestalt。
+
 ### 移除与调整
 
-- **移除锁屏密码主题、设置转移、会话日志和「关于」页面**：入口与代码一并删除；沙盒 Token、诊断移到工具页第三组（一键刷新SpringBoard 下面），工具页保持 11 项；版本号显示在 WQ 页与工具页最下方。
+- **标签与包名改名**：底部标签 WQ→MG、hotd0g→SP；Bundle ID 改为 `com.mgsp.facet`，App Group 改为 `group.com.mgsp.facet`（安装后为全新 App，需重新激活 Token）。
+
+- **移除锁屏密码主题、设置转移、会话日志和「关于」页面**：入口与代码一并删除；沙盒 Token、诊断移到工具页第三组（一键刷新SpringBoard 下面），工具页保持 11 项；版本号显示在 MG 页与 SP 页最下方。
 - **通话录音提示音**移到自定义应用图标下面；删除「备份」整组，备份状态改为状态卡片右侧的「已备份」小胶囊。
 - **沙盒 Token 页重新设计**：已激活时显示「已激活，点击复制 Token」，复制有气泡提示与震动；Token 一行一个（前 8 字符…路径）；已导入时粘贴按钮灰色不可点，清除按钮全红；删除说明文字与「清除激活 Token」。
 - **诊断页**：复制按钮移到最上方，复制有气泡提示与震动。

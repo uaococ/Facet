@@ -4,9 +4,15 @@ English | [简体中文](CHANGELOG_ZH-CN.md)
 
 ## [0.2.6-20261222.1] - 2026-12-22
 
+### Added
+
+- **Splork integration**: the Sandbox Token helper now issues five read-write tokens — the previous three roots plus the App Group parent directory (`/private/var/mobile/Containers/Shared/AppGroup`) and the MobileGestalt cache directory (via huami1314/Splork: legacy symlink query on iOS ≤ 27.2, hotd0g parent grant + race on iOS 27.3+). MG MobileGestalt writes now prefer the hotd0g/Splork token route and only fall back to worse_query on iOS ≤ 27.2, so Gestalt editing keeps working on iOS 27.3+ where worse_query is patched.
+
 ### Removed & Adjusted
 
-- **Removed Lock Screen Passcode Theme, Settings Transfer, Session Log, and the About tab**: entries and code deleted; Sandbox Token and Diagnostics moved into the third Tools group (below Refresh SpringBoard), keeping 11 tool rows; version shown at the bottom of both the WQ and Tools pages.
+- **Renamed tabs and bundle**: bottom tabs WQ→MG and hotd0g→SP; bundle ID is now `com.mgsp.facet` with App Group `group.com.mgsp.facet` (installs as a fresh app; tokens need re-activation).
+
+- **Removed Lock Screen Passcode Theme, Settings Transfer, Session Log, and the About tab**: entries and code deleted; Sandbox Token and Diagnostics moved into the third Tools group (below Refresh SpringBoard), keeping 11 tool rows; version shown at the bottom of both the MG and SP pages.
 - **Call Recording Tone** moved below Custom App Icons; the Backup section is gone, backup state now shows as a capsule on the status card.
 - **Sandbox Token page redesigned**: shows "Activated, tap to copy Token" with bubble + haptic copy feedback, one token per line (first 8 chars…path), paste disabled when already imported, red clear button, explanatory text and Clear Activation Token removed.
 - **Diagnostics page**: copy button moved to the top with bubble + haptic feedback.

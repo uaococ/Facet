@@ -66,13 +66,13 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$RUNNER_TEMP/build/Facet.app" "$RUNNER_TEMP/ipa/Payload/"
           # Embed the App Group entitlement into the unsigned IPA binary so
-          # signing tools (SideStore / AltStore) keep group.com.wq.hotd0g.
+          # signing tools (SideStore / AltStore) keep group.com.mgsp.facet.
           ldid -SFacet.entitlements "$RUNNER_TEMP/ipa/Payload/Facet.app/Facet"
           if ! ldid -e "$RUNNER_TEMP/ipa/Payload/Facet.app/Facet" | grep -q 'com.apple.security.application-groups'; then
             echo "ipa 缺少 App Group entitlement" >&2; exit 1
           fi
-          if ! ldid -e "$RUNNER_TEMP/ipa/Payload/Facet.app/Facet" | grep -q 'group.com.wq.hotd0g'; then
-            echo "ipa 缺少 group.com.wq.hotd0g" >&2; exit 1
+          if ! ldid -e "$RUNNER_TEMP/ipa/Payload/Facet.app/Facet" | grep -q 'group.com.mgsp.facet'; then
+            echo "ipa 缺少 group.com.mgsp.facet" >&2; exit 1
           fi
           IPA_PATH="$RUNNER_TEMP/Facet_${VERSION}.ipa"
           (cd "$RUNNER_TEMP/ipa" && zip -qr "$IPA_PATH" Payload)
@@ -87,8 +87,8 @@ jobs:
           if ! ldid -e "$RUNNER_TEMP/tipa/Payload/Facet.app/Facet" | grep -q 'no-sandbox'; then
             echo "tipa 缺少 no-sandbox entitlement" >&2; exit 1
           fi
-          if ! ldid -e "$RUNNER_TEMP/tipa/Payload/Facet.app/Facet" | grep -q 'group.com.wq.hotd0g'; then
-            echo "tipa 缺少 group.com.wq.hotd0g" >&2; exit 1
+          if ! ldid -e "$RUNNER_TEMP/tipa/Payload/Facet.app/Facet" | grep -q 'group.com.mgsp.facet'; then
+            echo "tipa 缺少 group.com.mgsp.facet" >&2; exit 1
           fi
           TIPA_PATH="$RUNNER_TEMP/Facet_${VERSION}.tipa"
           (cd "$RUNNER_TEMP/tipa" && zip -qr "$TIPA_PATH" Payload)

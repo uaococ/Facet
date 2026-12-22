@@ -214,7 +214,7 @@ struct GestaltView: View {
                 if isWritable {
                     hasWriteAccess = true
                 } else {
-                    let res = wq.grantAccess(path: MGURL.fsGestaltURL.deletingLastPathComponent().path)
+                    let res = mgEnsureCacheWriteAccess()
                     hasWriteAccess = res.0 || fm.isWritableFile(atPath: MGURL.fsGestaltURL.path)
                     if !hasWriteAccess {
                         if res.1 == -1 {
