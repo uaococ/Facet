@@ -6,6 +6,8 @@ English | [简体中文](CHANGELOG_ZH-CN.md)
 
 ### Added
 
+- **GestaltX 1.2.1–1.2.3 fixes synced**: reliable iOS 27.3.1 race retries (early-window retries + two full sweeps); verify misses no longer move the original container away; the 27.3+ race skips LiveContainer's own App Group to protect its certificate and data.
+
 - **Splork integration**: the Sandbox Token helper now issues five read-write tokens — the previous three roots plus the App Group parent directory (`/private/var/mobile/Containers/Shared/AppGroup`) and the MobileGestalt cache directory (via huami1314/Splork: legacy symlink query on iOS ≤ 27.2, hotd0g parent grant + race on iOS 27.3+). MG MobileGestalt writes now prefer the hotd0g/Splork token route and only fall back to worse_query on iOS ≤ 27.2, so Gestalt editing keeps working on iOS 27.3+ where worse_query is patched.
 
 ### Removed & Adjusted

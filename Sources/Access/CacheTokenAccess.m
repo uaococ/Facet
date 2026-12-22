@@ -333,13 +333,27 @@ static int64_t MGRaceTokenForGroup(NSString *group, NSMutableArray<NSString *> *
     MLog(lines, @"race group=%@ P=%@", group, container ?: @"-");
     if (!container.length) return -1;
     const uint64_t flags = 0xA300000000ULL; // includePath|includeInfo|includeCreator|type3
-    for (int attempt = 0; attempt < 120; attempt++) {
+    // GestaltX 1.2.3 race-retry fix: on iOS 27.3.1 the working swap window can
+    // sit at the very start of the query, so retry early delays many times
+    // first, then run two full 0..240 us sweeps.
+    const int fastAttempts = 160;
+    const int sweepAttempts = 120;
+    const int totalAttempts = fastAttempts + sweepAttempts * 2;
+    for (int attempt = 0; attempt < totalAttempts; attempt++) {
         if (!container.length) {
             container = MGContainerPath(group);
             if (!container.length) break;
         }
         MGEnsureRealCaches(container);
-        int delay = attempt * 2 + (int)arc4random_uniform(2);
+        int delay;
+        if (attempt < fastAttempts) {
+            delay = (int)arc4random_uniform(32);
+        } else {
+            int sweepAttempt = (attempt - fastAttempts) % sweepAttempts;
+            delay = sweepAttempt * 2 + (int)arc4random_uniform(2);
+        }
+        BOOL verbose = attempt < 3 || (attempt % 40) == 0 ||
+                       (attempt >= fastAttempts && ((attempt - fastAttempts) % sweepAttempts) < 3);
         NSString *symbolic = [kMGAppGroupParent stringByAppendingPathComponent:
                               [NSString stringWithFormat:@".mgpoc_sw_%d_%d", getpid(), attempt]];
         NSString *temporary = [kMGAppGroupParent stringByAppendingPathComponent:
@@ -402,8 +416,10 @@ static int64_t MGRaceTokenForGroup(NSString *group, NSMutableArray<NSString *> *
                 mgToken = token;
             }
         }
-        MLog(lines, @"race attempt%d D=%d dur=%.0fus cnt=%d found=%d r1=%d(e%d) r2=%d(e%d)",
-             attempt, delay, duration, count, found, moved, movedError, linked, linkError);
+        if (verbose || mgToken.length) {
+            MLog(lines, @"race attempt%d D=%d dur=%.0fus cnt=%d found=%d r1=%d(e%d) r2=%d(e%d)",
+                 attempt, delay, duration, count, found, moved, movedError, linked, linkError);
+        }
         if (mgToken.length) {
             NSString *tokenPath = MGTokenPath(mgToken);
             MLog(lines, @"RACE WIN tokenPath=%@ tail=%@", tokenPath,
@@ -424,15 +440,10 @@ static int64_t MGRaceTokenForGroup(NSString *group, NSMutableArray<NSString *> *
             MLog(lines, @"race consume failed handle=%lld errno=%d", (long long)handle, errno);
             return -1;
         }
-        if (!found || count < 1) {
-            NSString *orphan = [kMGAppGroupParent stringByAppendingPathComponent:
-                                [NSString stringWithFormat:@".mgpoc_orphan_%d_%d", getpid(), attempt]];
-            errno = 0;
-            int hidden = rename(container.fileSystemRepresentation, orphan.fileSystemRepresentation);
-            MLog(lines, @"race attempt%d verify-miss hide=%d errno=%d", attempt, hidden, errno);
-            NSString *recovered = MGContainerPath(group);
-            if (!recovered.length) break;
-            container = recovered;
+        // GestaltX 1.2.1 fix: never move the original container away on a
+        // verify miss (that discarded App Group data); just retry.
+        if ((!found || count < 1) && verbose) {
+            MLog(lines, @"race attempt%d verify miss; retrying without moving container away", attempt);
         }
     }
     return -1;
@@ -506,6 +517,12 @@ static int64_t MAAcquireToken(NSMutableArray<NSString *> *lines, NSMutableDictio
     int64_t handle = -1;
     if (needRace && canRace) {
         for (NSString *candidate in groups) {
+            // GestaltX 1.2.1 fix: never race-swap LiveContainer's own App
+            // Group container root (would lose its certificate/App Group data).
+            if ([candidate.lowercaseString containsString:@"livecontainer"]) {
+                MLog(lines, @"skipping protected LiveContainer App Group %@", candidate);
+                continue;
+            }
             handle = MGRaceTokenForGroup(candidate, lines, info);
             if (handle >= 0) break;
         }
