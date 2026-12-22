@@ -77,7 +77,6 @@ final class PlistStore {
     static let shared = PlistStore()
 
     let accessMethod = "hotd0g · Library/Preferences"
-    private let recordKey = "Facet.prefs.written.v1"
     private let inPlaceBackupDir = "/private/var/mobile/Library/SpringBoard/.facet-prefs"
 
     private typealias CFPreferencesFlushFn = @convention(c) (CFString, CFString) -> Void
@@ -104,11 +103,6 @@ final class PlistStore {
     }
 
     // MARK: - Keys Facet has written (for restore)
-
-    private func recordedKeys(_ domain: PlistDomain) -> [String] {
-        let map = UserDefaults.standard.dictionary(forKey: recordKey) as? [String: [String]] ?? [:]
-        return map[domain.rawValue] ?? []
-    }
 
     private func legacySnapshotURL(_ domain: PlistDomain) -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -152,10 +146,6 @@ final class PlistStore {
 
     private func snapshot(_ domain: PlistDomain, keys: [String], current: [String: Any]) throws {
         var saved = (try? originals(domain)) ?? [:]
-        let legacy = Set(recordedKeys(domain))
-        for key in legacy where saved[key] == nil {
-            saved[key] = []
-        }
         for key in keys where saved[key] == nil {
             saved[key] = current[key].map { [$0] } ?? []
         }
@@ -168,10 +158,25 @@ final class PlistStore {
     }
 
 
-    private func clearRecorded(_ domain: PlistDomain) {
-        var map = UserDefaults.standard.dictionary(forKey: recordKey) as? [String: [String]] ?? [:]
-        map.removeValue(forKey: domain.rawValue)
-        UserDefaults.standard.set(map, forKey: recordKey)
+
+    /// Single-record bookkeeping (Tina's request): the snapshot only keeps
+    /// keys whose current value still differs from the original. Turning a
+    /// switch back off removes its entry; an empty snapshot file is deleted.
+    private func pruneRestoredOriginals(_ domain: PlistDomain, current: [String: Any]) {
+        guard var saved = try? originals(domain), !saved.isEmpty else { return }
+        let before = saved.count
+        saved = saved.filter { key, original in
+            let value = current[key]
+            guard let originalValue = original.first else { return value != nil }
+            guard let value else { return true }
+            return !((value as? NSObject)?.isEqual(originalValue) ?? "\(value)" == "\(originalValue)")
+        }
+        guard saved.count != before else { return }
+        if saved.isEmpty {
+            try? Hotd0g.remove(snapshotPath(domain))
+        } else if let bytes = try? PropertyListSerialization.data(fromPropertyList: saved, format: .binary, options: 0) {
+            try? Hotd0g.writeCreating(snapshotPath(domain), bytes)
+        }
     }
 
     // MARK: - Direct system plist I/O via hotd0g
@@ -205,7 +210,7 @@ final class PlistStore {
 
     func hasBackup(_ domain: PlistDomain) -> Bool {
         migrateLegacyIfNeeded(domain)
-        return !recordedKeys(domain).isEmpty || Hotd0g.fileExists(snapshotPath(domain))
+        return Hotd0g.fileExists(snapshotPath(domain))
     }
 
     // MARK: - Write
@@ -268,6 +273,9 @@ final class PlistStore {
         } catch {
             throw PlistStoreError.io("\(domain.fileName) write/verify failed: \(error.localizedDescription)")
         }
+        if captureOriginals {
+            pruneRestoredOriginals(domain, current: dict)
+        }
         // Flush cfprefsd again after the verified disk write to clear any race-read
         // cache and increment the domain's shmem generation counter.
         flushPreferencesDaemon(for: domain)
@@ -292,9 +300,6 @@ final class PlistStore {
     func restore(_ domain: PlistDomain, log: (String) -> Void) throws -> Bool {
         let saved = try originals(domain)
         var changes: [String: Any?] = [:]
-        for key in recordedKeys(domain) {
-            changes.updateValue(nil, forKey: key)
-        }
         for (key, values) in saved {
             changes.updateValue(values.first, forKey: key)
         }
@@ -305,7 +310,6 @@ final class PlistStore {
         if !saved.isEmpty {
             try? Hotd0g.remove(snapshotPath(domain))
         }
-        clearRecorded(domain)
         return domain.activation == .respring
     }
 
@@ -315,13 +319,12 @@ final class PlistStore {
         var lines: [String] = ["access: \(accessMethod)"]
         for domain in PlistDomain.allCases {
             let saved = (try? originals(domain)) ?? [:]
-            let recorded = Set(recordedKeys(domain)).union(saved.keys).sorted()
+            let recorded = saved.keys.sorted()
             // Only count keys whose current value still differs from the
             // original; turned-off/restored keys no longer count.
             let changed = recorded.filter { key in
                 let current = value(forKey: key, domain: domain)
-                guard let original = saved[key] else { return current != nil }
-                guard let originalValue = original.first else { return current != nil }
+                guard let originalValue = saved[key]?.first else { return current != nil }
                 guard let current else { return true }
                 return !((current as? NSObject)?.isEqual(originalValue) ?? "\(current)" == "\(originalValue)")
             }
