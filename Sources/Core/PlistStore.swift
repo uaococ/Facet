@@ -316,7 +316,16 @@ final class PlistStore {
         for domain in PlistDomain.allCases {
             let saved = (try? originals(domain)) ?? [:]
             let recorded = Set(recordedKeys(domain)).union(saved.keys).sorted()
-            lines.append("\(domain.rawValue): written=\(recorded.count)")
+            // Only count keys whose current value still differs from the
+            // original; turned-off/restored keys no longer count.
+            let changed = recorded.filter { key in
+                let current = value(forKey: key, domain: domain)
+                guard let original = saved[key] else { return current != nil }
+                guard let originalValue = original.first else { return current != nil }
+                guard let current else { return true }
+                return !((current as? NSObject)?.isEqual(originalValue) ?? "\(current)" == "\(originalValue)")
+            }
+            lines.append("\(domain.rawValue): written=\(changed.count)")
             var sample: [String] = []
             for key in recorded.prefix(6) {
                 if let v = value(forKey: key, domain: domain) { sample.append("\(key)=\(v)") }
