@@ -6,9 +6,8 @@
 
 ### 新增
 
-- **同步 GestaltX 1.2.1–1.2.3 修复**：iOS 27.3.1 竞态重试更可靠（早期窗口多次重试+两轮全扫）；verify miss 不再移走原容器丢弃 App Group 数据；27.3+ 竞态跳过 LiveContainer 自身 App Group，保护其证书与数据。
 
-- **并入 Splork**：沙盒 Token 激活助手现在签发五个读写 Token——原三个路径外新增 App Group 父目录（`/private/var/mobile/Containers/Shared/AppGroup`）与 MobileGestalt 缓存目录（经 huami1314/Splork：iOS ≤ 27.2 走符号链接查询，iOS 27.3+ 走 hotd0g 父目录授权+竞态）。MG 页 MobileGestalt 写入优先走 hotd0g/Splork Token 路线，仅在 iOS ≤ 27.2 失败时退回 worse_query，iOS 27.3+ worse_query 被封后仍可改 Gestalt。
+- **并入 Splork**：沙盒 Token 激活助手现在签发五个读写 Token——原三个路径外新增 App Group 父目录（`/private/var/mobile/Containers/Shared/AppGroup`）与 MobileGestalt 缓存目录（经 huami1314/Splork 的 iOS ≤ 27.2 符号链接查询）。MG 页 MobileGestalt 写入优先走 Token 路线，失败时退回 worse_query。
 
 ### 移除与调整
 

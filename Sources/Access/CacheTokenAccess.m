@@ -15,9 +15,6 @@
 #import <time.h>
 #import <unistd.h>
 #import <xpc/xpc.h>
-#import <objc/runtime.h>
-#import <objc/message.h>
-#import <stdlib.h>
 
 static NSString *const kMGContainer =
     @"/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache";
@@ -215,34 +212,6 @@ static void MGRestoreCachesSymlink(NSString *container, NSString *backup) {
 }
 
 
-// GestaltX 1.2.1 LiveContainer protection: Tina also runs Facet inside
-// LiveContainer, where the signed App Group is LiveContainer's own and holds
-// its certificate/data. Detect that environment and its active group so the
-// 27.3+ container-root race never swaps it. The <=27.2 legacy route only
-// swaps Library/Caches and restores it, so it stays allowed.
-static BOOL MGIsRunningInLiveContainer(void) {
-    if (getenv("LC_HOME_PATH") != NULL) return YES;
-    if (NSClassFromString(@"LCSharedUtils") != nil) return YES;
-    if ([NSUserDefaults respondsToSelector:NSSelectorFromString(@"lcAppGroupPath")]) return YES;
-    return NO;
-}
-
-static NSString *MGLiveContainerActiveGroup(void) {
-    Class cls = NSClassFromString(@"LCSharedUtils");
-    SEL sel = NSSelectorFromString(@"appGroupID");
-    if (!cls || ![cls respondsToSelector:sel]) return nil;
-    id value = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel);
-    if (![value isKindOfClass:NSString.class]) return nil;
-    NSString *group = (NSString *)value;
-    if (!group.length || [group isEqualToString:@"Unknown"]) return nil;
-    return group;
-}
-
-static BOOL MGIsProtectedGroup(NSString *group) {
-    if ([group.lowercaseString containsString:@"livecontainer"]) return YES;
-    NSString *active = MGLiveContainerActiveGroup();
-    return active.length && [group isEqualToString:active];
-}
 
 static NSArray<NSString *> *MGUsableAppGroups(void) {
     NSMutableArray<NSString *> *signedGroups = [NSMutableArray array];
@@ -298,190 +267,6 @@ static NSArray<NSString *> *MGUsableAppGroups(void) {
     return usable;
 }
 
-static BOOL MGTestParentWrite(NSMutableArray<NSString *> *lines) {
-    NSString *test = [kMGAppGroupParent stringByAppendingPathComponent:
-                      [NSString stringWithFormat:@".mgpoc_perm_%d", getpid()]];
-    unlink(test.fileSystemRepresentation);
-    errno = 0;
-    int result = symlink("/private/tmp", test.fileSystemRepresentation);
-    int code = errno;
-    unlink(test.fileSystemRepresentation);
-    MLog(lines, @"parentWrite symlink=%d errno=%d", result == 0 ? 0 : code, code);
-    return result == 0;
-}
-
-#pragma mark - race query thread
-
-static NSString *gRaceGroup;
-static uint64_t gRaceFlags;
-static volatile int gRaceGo;
-static volatile double gRaceStart;
-static volatile double gRaceEnd;
-static NSArray<NSString *> *gRacePaths;
-static NSArray<NSString *> *gRaceTokens;
-static int gRaceCount;
-
-static void *MGQueryThread(void *argument) {
-    (void)argument;
-    @autoreleasepool {
-        NSMutableArray<NSString *> *paths = [NSMutableArray array];
-        NSMutableArray<NSString *> *tokens = [NSMutableArray array];
-        void *query = gAPI.q_create();
-        if (!query) {
-            gRacePaths = @[];
-            gRaceTokens = @[];
-            gRaceCount = 0;
-            return NULL;
-        }
-        gAPI.set_class(query, 7);
-        gAPI.set_groups(query, MGXPCArray(@[gRaceGroup]));
-        gAPI.set_part(query, 3);
-        gAPI.set_flags(query, gRaceFlags);
-        gRaceStart = MGNowUs();
-        gRaceGo = 1;
-        gAPI.q_iter(query, ^int(void *object) {
-            const char *path = gAPI.o_path ? gAPI.o_path(object) : NULL;
-            [paths addObject:path ? [NSString stringWithUTF8String:path] : @""];
-            char *token = gAPI.c_tok ? gAPI.c_tok(object) : NULL;
-            if (token) {
-                [tokens addObject:[NSString stringWithUTF8String:token]];
-                free(token);
-            } else {
-                [tokens addObject:@""];
-            }
-            return 1;
-        });
-        gRaceEnd = MGNowUs();
-        gRacePaths = [paths copy];
-        gRaceTokens = [tokens copy];
-        gRaceCount = (int)paths.count;
-        gAPI.q_free(query);
-    }
-    return NULL;
-}
-
-static int64_t MGRaceTokenForGroup(NSString *group, NSMutableArray<NSString *> *lines,
-                                   NSMutableDictionary<NSString *, id> *info) {
-    NSString *container = MGContainerPath(group);
-    MLog(lines, @"race group=%@ P=%@", group, container ?: @"-");
-    if (!container.length) return -1;
-    const uint64_t flags = 0xA300000000ULL; // includePath|includeInfo|includeCreator|type3
-    // GestaltX 1.2.3 race-retry fix: on iOS 27.3.1 the working swap window can
-    // sit at the very start of the query, so retry early delays many times
-    // first, then run two full 0..240 us sweeps.
-    const int fastAttempts = 160;
-    const int sweepAttempts = 120;
-    const int totalAttempts = fastAttempts + sweepAttempts * 2;
-    for (int attempt = 0; attempt < totalAttempts; attempt++) {
-        if (!container.length) {
-            container = MGContainerPath(group);
-            if (!container.length) break;
-        }
-        MGEnsureRealCaches(container);
-        int delay;
-        if (attempt < fastAttempts) {
-            delay = (int)arc4random_uniform(32);
-        } else {
-            int sweepAttempt = (attempt - fastAttempts) % sweepAttempts;
-            delay = sweepAttempt * 2 + (int)arc4random_uniform(2);
-        }
-        BOOL verbose = attempt < 3 || (attempt % 40) == 0 ||
-                       (attempt >= fastAttempts && ((attempt - fastAttempts) % sweepAttempts) < 3);
-        NSString *symbolic = [kMGAppGroupParent stringByAppendingPathComponent:
-                              [NSString stringWithFormat:@".mgpoc_sw_%d_%d", getpid(), attempt]];
-        NSString *temporary = [kMGAppGroupParent stringByAppendingPathComponent:
-                               [NSString stringWithFormat:@".mgpoc_tp_%d_%d", getpid(), attempt]];
-        unlink(symbolic.fileSystemRepresentation);
-        rmdir(temporary.fileSystemRepresentation);
-        if (symlink(kMGContainer.fileSystemRepresentation, symbolic.fileSystemRepresentation) != 0) {
-            MLog(lines, @"race attempt%d symlink failed errno=%d", attempt, errno);
-            break;
-        }
-        gRaceGroup = group;
-        gRaceFlags = flags;
-        gRaceGo = 0;
-        gRaceStart = 0;
-        gRaceEnd = 0;
-        gRacePaths = nil;
-        gRaceTokens = nil;
-        gRaceCount = -1;
-        pthread_t thread;
-        if (pthread_create(&thread, NULL, MGQueryThread, NULL) != 0) {
-            MLog(lines, @"race attempt%d pthread_create failed", attempt);
-            unlink(symbolic.fileSystemRepresentation);
-            break;
-        }
-        while (!gRaceGo) usleep(50);
-        double deadline = gRaceStart + delay;
-        while (MGNowUs() < deadline) {}
-        errno = 0;
-        int moved = rename(container.fileSystemRepresentation, temporary.fileSystemRepresentation);
-        int movedError = errno;
-        int linked = -1;
-        int linkError = 0;
-        if (moved == 0) {
-            errno = 0;
-            linked = rename(symbolic.fileSystemRepresentation, container.fileSystemRepresentation);
-            linkError = errno;
-        }
-        pthread_join(thread, NULL);
-        if (linked == 0) {
-            rename(container.fileSystemRepresentation, symbolic.fileSystemRepresentation);
-            rename(temporary.fileSystemRepresentation, container.fileSystemRepresentation);
-        } else if (moved == 0) {
-            rename(temporary.fileSystemRepresentation, container.fileSystemRepresentation);
-        }
-        unlink(symbolic.fileSystemRepresentation);
-        rmdir(temporary.fileSystemRepresentation);
-
-        NSArray<NSString *> *paths = gRacePaths ?: @[];
-        NSArray<NSString *> *tokens = gRaceTokens ?: @[];
-        int count = gRaceCount;
-        double duration = gRaceEnd - gRaceStart;
-        int found = 0;
-        NSString *mgToken = nil;
-        NSString *prefix = [container stringByAppendingString:@"/"];
-        for (NSUInteger index = 0; index < paths.count; index++) {
-            NSString *path = paths[index];
-            NSString *token = index < tokens.count ? tokens[index] : @"";
-            if ([path isEqualToString:container] || [path hasPrefix:prefix]) found = 1;
-            if ([token rangeOfString:@"systemgroup.com.apple.mobilegestaltcache"].location != NSNotFound) {
-                mgToken = token;
-            }
-        }
-        if (verbose || mgToken.length) {
-            MLog(lines, @"race attempt%d D=%d dur=%.0fus cnt=%d found=%d r1=%d(e%d) r2=%d(e%d)",
-                 attempt, delay, duration, count, found, moved, movedError, linked, linkError);
-        }
-        if (mgToken.length) {
-            NSString *tokenPath = MGTokenPath(mgToken);
-            MLog(lines, @"RACE WIN tokenPath=%@ tail=%@", tokenPath,
-                 mgToken.length > 180 ? [mgToken substringFromIndex:mgToken.length - 180] : mgToken);
-            if (![tokenPath hasPrefix:kMGCaches]) {
-                MLog(lines, @"race token path mismatch");
-                continue;
-            }
-            int64_t handle = gAPI.consume(mgToken.UTF8String);
-            if (handle >= 0) {
-                info[@"raceWin"] = @YES;
-                info[@"token"] = mgToken;
-                info[@"attempts"] = @(attempt + 1);
-                info[@"raceDelay"] = @(delay);
-                info[@"tokenTail"] = mgToken.length > 200 ? [mgToken substringFromIndex:mgToken.length - 200] : mgToken;
-                return handle;
-            }
-            MLog(lines, @"race consume failed handle=%lld errno=%d", (long long)handle, errno);
-            return -1;
-        }
-        // GestaltX 1.2.1 fix: never move the original container away on a
-        // verify miss (that discarded App Group data); just retry.
-        if ((!found || count < 1) && verbose) {
-            MLog(lines, @"race attempt%d verify miss; retrying without moving container away", attempt);
-        }
-    }
-    return -1;
-}
-
 static int64_t MGLegacyTokenForGroup(NSString *group, NSMutableArray<NSString *> *lines,
                                      NSMutableDictionary<NSString *, id> *info) {
     NSString *container = MGContainerPath(group);
@@ -522,9 +307,9 @@ static int64_t MAAcquireToken(NSMutableArray<NSString *> *lines, NSMutableDictio
     NSArray<NSString *> *groups = MGUsableAppGroups();
     info[@"groups"] = groups;
     NSOperatingSystemVersion os = NSProcessInfo.processInfo.operatingSystemVersion;
-    BOOL needRace = (os.majorVersion > 27) || (os.majorVersion == 27 && os.minorVersion >= 3);
     info[@"os"] = [NSString stringWithFormat:@"%ld.%ld.%ld", (long)os.majorVersion, (long)os.minorVersion, (long)os.patchVersion];
-    info[@"mode"] = needRace ? @"race" : @"legacy";
+    // Tina is on iOS 27.2.1: legacy symlink route only, no 27.3+ race.
+    info[@"mode"] = @"legacy";
     MLog(lines, @"unified cache: os=%@ mode=%@ groups=%@", info[@"os"], info[@"mode"],
          groups.count ? [groups componentsJoinedByString:@","] : @"-");
     if (!groups.count) {
@@ -534,44 +319,10 @@ static int64_t MAAcquireToken(NSMutableArray<NSString *> *lines, NSMutableDictio
     NSString *group = groups.firstObject;
     info[@"group"] = group;
 
-    BOOL canRace = NO;
-    if (needRace) {
-        if (!MGTestParentWrite(lines)) {
-            NSDictionary *grant = hd_photos_grant(kMGAppGroupParent);
-            BOOL ok = [grant[@"ok"] boolValue];
-            info[@"parentGrant"] = @(ok);
-            MLog(lines, @"hotd0g parent grant ok=%d token=%@ url=%@ error=%@", ok,
-                 grant[@"tokenClass"] ?: @"-", grant[@"url"] ?: @"-", grant[@"error"] ?: @"-");
-        }
-        canRace = MGTestParentWrite(lines);
-    }
-    info[@"canRace"] = @(canRace);
-
     int64_t handle = -1;
-    if (needRace && canRace) {
-        for (NSString *candidate in groups) {
-            // GestaltX 1.2.1 fix: never race-swap LiveContainer's own App
-            // Group container root (would lose its certificate/App Group data).
-            if (MGIsProtectedGroup(candidate)) {
-                MLog(lines, @"skipping protected LiveContainer App Group %@ (inLiveContainer=%d); "
-                             "provide an extra unused App Group or install standalone on iOS 27.3+",
-                     candidate, MGIsRunningInLiveContainer());
-                continue;
-            }
-            handle = MGRaceTokenForGroup(candidate, lines, info);
-            if (handle >= 0) break;
-        }
-    }
-    if (handle < 0) {
-        if (needRace) MLog(lines, @"race did not produce token; trying legacy symlink route");
-        for (NSString *candidate in groups) {
-            // On iOS 27.3+ the legacy route cannot redirect the token; don't
-            // touch a protected LiveContainer container at all there. On
-            // <=27.2 it only swaps Library/Caches and restores it, so allowed.
-            if (needRace && MGIsProtectedGroup(candidate)) continue;
-            handle = MGLegacyTokenForGroup(candidate, lines, info);
-            if (handle >= 0) break;
-        }
+    for (NSString *candidate in groups) {
+        handle = MGLegacyTokenForGroup(candidate, lines, info);
+        if (handle >= 0) break;
     }
     if (handle < 0) {
         MLog(lines, @"MobileGestalt token acquisition failed");
