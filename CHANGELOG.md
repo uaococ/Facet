@@ -12,7 +12,7 @@ English | [简体中文](CHANGELOG_ZH-CN.md)
 
 - **Renamed tabs and bundle**: bottom tabs WQ→MG and hotd0g→SP; bundle ID is now `com.mgsp.facet` with App Group `group.com.mgsp.facet` (installs as a fresh app; tokens need re-activation).
 
-- **Removed Lock Screen Passcode Theme, Settings Transfer, Session Log, and the About tab**: entries and code deleted; Sandbox Token and Diagnostics moved into the third Tools group (below Refresh SpringBoard), keeping 11 tool rows; version shown at the bottom of both the MG and SP pages.
+- **Removed Lock Screen Passcode Theme, Settings Transfer, Session Log, and the About tab**: entries and code deleted; Diagnostics moved into the third SP group (below Refresh SpringBoard); Sandbox Token is now its own bottom Token tab; version shown at the bottom of both the MG and SP pages.
 - **Call Recording Tone** moved below Custom App Icons; the Backup section is gone, backup state now shows as a capsule on the status card.
 - **Sandbox Token page redesigned**: shows "Activated, tap to copy Token" with bubble + haptic copy feedback, one token per line (first 8 chars…path), paste disabled when already imported, red clear button, explanatory text and Clear Activation Token removed.
 - **Diagnostics page**: copy button moved to the top with bubble + haptic feedback.

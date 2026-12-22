@@ -129,8 +129,8 @@ struct SandboxTokenView: View {
                 }
             }
         }
-        .navigationTitle("沙盒 Token")
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Token")
+        .navigationBarTitleDisplayMode(.large)
         .copyToast(message: $toast)
         .onAppear {
             paths = Hotd0g.activeTokenPaths

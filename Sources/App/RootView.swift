@@ -18,6 +18,9 @@ struct RootView: View {
             NavigationStack { ToolsView() }
                 .tabItem { Label("SP", systemImage: "square.grid.2x2") }
                 .tag(1)
+            NavigationStack { SandboxTokenView() }
+                .tabItem { Label("Token", systemImage: "key.horizontal") }
+                .tag(2)
         }
         .tint(.blue)
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
