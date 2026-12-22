@@ -15,6 +15,9 @@
 #import <time.h>
 #import <unistd.h>
 #import <xpc/xpc.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import <stdlib.h>
 
 static NSString *const kMGContainer =
     @"/private/var/containers/Shared/SystemGroup/systemgroup.com.apple.mobilegestaltcache";
@@ -209,6 +212,36 @@ static void MGRestoreCachesSymlink(NSString *container, NSString *backup) {
     } else if (lstat(caches.fileSystemRepresentation, &st) != 0) {
         mkdir(caches.fileSystemRepresentation, 0755);
     }
+}
+
+
+// GestaltX 1.2.1 LiveContainer protection: Tina also runs Facet inside
+// LiveContainer, where the signed App Group is LiveContainer's own and holds
+// its certificate/data. Detect that environment and its active group so the
+// 27.3+ container-root race never swaps it. The <=27.2 legacy route only
+// swaps Library/Caches and restores it, so it stays allowed.
+static BOOL MGIsRunningInLiveContainer(void) {
+    if (getenv("LC_HOME_PATH") != NULL) return YES;
+    if (NSClassFromString(@"LCSharedUtils") != nil) return YES;
+    if ([NSUserDefaults respondsToSelector:NSSelectorFromString(@"lcAppGroupPath")]) return YES;
+    return NO;
+}
+
+static NSString *MGLiveContainerActiveGroup(void) {
+    Class cls = NSClassFromString(@"LCSharedUtils");
+    SEL sel = NSSelectorFromString(@"appGroupID");
+    if (!cls || ![cls respondsToSelector:sel]) return nil;
+    id value = ((id (*)(id, SEL))objc_msgSend)((id)cls, sel);
+    if (![value isKindOfClass:NSString.class]) return nil;
+    NSString *group = (NSString *)value;
+    if (!group.length || [group isEqualToString:@"Unknown"]) return nil;
+    return group;
+}
+
+static BOOL MGIsProtectedGroup(NSString *group) {
+    if ([group.lowercaseString containsString:@"livecontainer"]) return YES;
+    NSString *active = MGLiveContainerActiveGroup();
+    return active.length && [group isEqualToString:active];
 }
 
 static NSArray<NSString *> *MGUsableAppGroups(void) {
@@ -519,8 +552,10 @@ static int64_t MAAcquireToken(NSMutableArray<NSString *> *lines, NSMutableDictio
         for (NSString *candidate in groups) {
             // GestaltX 1.2.1 fix: never race-swap LiveContainer's own App
             // Group container root (would lose its certificate/App Group data).
-            if ([candidate.lowercaseString containsString:@"livecontainer"]) {
-                MLog(lines, @"skipping protected LiveContainer App Group %@", candidate);
+            if (MGIsProtectedGroup(candidate)) {
+                MLog(lines, @"skipping protected LiveContainer App Group %@ (inLiveContainer=%d); "
+                             "provide an extra unused App Group or install standalone on iOS 27.3+",
+                     candidate, MGIsRunningInLiveContainer());
                 continue;
             }
             handle = MGRaceTokenForGroup(candidate, lines, info);
@@ -530,6 +565,10 @@ static int64_t MAAcquireToken(NSMutableArray<NSString *> *lines, NSMutableDictio
     if (handle < 0) {
         if (needRace) MLog(lines, @"race did not produce token; trying legacy symlink route");
         for (NSString *candidate in groups) {
+            // On iOS 27.3+ the legacy route cannot redirect the token; don't
+            // touch a protected LiveContainer container at all there. On
+            // <=27.2 it only swaps Library/Caches and restores it, so allowed.
+            if (needRace && MGIsProtectedGroup(candidate)) continue;
             handle = MGLegacyTokenForGroup(candidate, lines, info);
             if (handle >= 0) break;
         }
