@@ -281,7 +281,7 @@ struct DiagnosticsView: View {
         func has(_ text: String, _ needle: String) -> Bool { text.contains(needle) }
         var lines: [String] = []
         lines.append("版本 \(Brand.version)（\(Brand.build)）· iOS \(UIDevice.current.systemVersion)")
-        lines.append("签名连接：\(has(wallet, "connect: ok") ? "正常" : "失败")")
+        lines.append("\(has(wallet, "connect: ok") ? "✓" : "✗") 签名连接（\(has(wallet, "connect: ok") ? "正常" : "失败")）")
 
         // Token paths: activate first so the check reflects real access.
         _ = Hotd0g.activateHelper()
@@ -301,20 +301,21 @@ struct DiagnosticsView: View {
         lines.append(contentsOf: tokenLines)
 
         lines.append("")
-        lines.append("钱包目录：\(has(wallet, "grant(") && !has(wallet, "= ok") ? "不可访问" : "可访问")")
+        let walletOK = !(has(wallet, "grant(") && !has(wallet, "= ok"))
+        lines.append("\(walletOK ? "✓" : "✗") 钱包目录（\(walletOK ? "可访问" : "不可访问")）")
         let written = board.split(separator: "\n").filter { $0.contains("written=") }
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        lines.append("系统调整写入：\(written.isEmpty ? "无" : written.joined(separator: "，"))")
-        if has(bar, ".archive: absent") {
-            lines.append("状态栏：无覆盖（正常）")
+        lines.append("✓ 系统调整（\(written.isEmpty ? "未写入" : written.joined(separator: "，"))）")
+        if has(bar, "read failed") {
+            lines.append("✗ 状态栏（读取失败）")
         } else if has(bar, "carrier=") {
             let carrier = bar.split(separator: "\n").first { $0.contains("carrier=") } ?? ""
-            lines.append("状态栏：有覆盖 \(carrier)")
+            lines.append("✓ 状态栏（有覆盖 \(carrier)）")
         } else {
-            lines.append("状态栏：\(has(bar, "read failed") ? "读取失败" : "无覆盖")")
+            lines.append("✓ 状态栏（无覆盖）")
         }
         let tone = ToneStore.shared
-        lines.append("通话提示音：\(tone.isSilenced() ? "已静音" : "未静音")，\(tone.isLocked() ? "已锁定" : "未锁定")，\(tone.hasBackup ? "有备份" : "无备份")")
+        lines.append("✓ 通话提示音（\(tone.isSilenced() ? "已静音" : "未静音")，\(tone.isLocked() ? "已锁定" : "未锁定")，\(tone.hasBackup ? "有备份" : "无备份")）")
         return lines.joined(separator: "\n")
     }
 }
