@@ -182,6 +182,13 @@ struct GestaltView: View {
                                 .foregroundStyle(Color.blue)
                         }
                     }
+                } footer: {
+                    Text("版本：\(Brand.version)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
                 }
             }
             .listSectionSpacing(16)

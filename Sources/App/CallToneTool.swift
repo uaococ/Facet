@@ -25,6 +25,14 @@ struct CallToneTool: View {
                         Text(statusDetail).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if model.hasBackup {
+                        Text("已备份")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Color.blue.opacity(0.18)))
+                            .foregroundStyle(Color.blue)
+                    }
                 }
                 .padding(.vertical, 4)
             }
@@ -37,23 +45,6 @@ struct CallToneTool: View {
                 .disabled(model.busy || model.locked == true || isSilenced == nil)
             } footer: {
                 Text("把三段通话录音提示音替换为静音，首次修改前会备份原始文件。")
-            }
-
-            // Backup state, spelled out.
-            Section("备份") {
-                LabeledContent("已备份原始提示音") {
-                    if model.hasBackup {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                    } else {
-                        Image(systemName: "circle.dashed").foregroundStyle(.secondary)
-                    }
-                }
-                Button {
-                    Task { await model.restore() }
-                } label: {
-                    Label("还原原始提示音", systemImage: "arrow.uturn.backward")
-                }
-                .disabled(model.busy || !model.hasBackup || model.locked != false)
             }
 
             // Experimental lock.

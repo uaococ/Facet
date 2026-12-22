@@ -1,59 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 //  AboutView.swift
+//  Sandbox Token and Diagnostics tools (moved from the former About tab).
 //
 
 import SwiftUI
+import UIKit
 
-struct AboutView: View {
+/// Small floating bubble shown after copying, paired with haptic feedback.
+struct CopyToast: View {
+    let message: String
+
     var body: some View {
-        List {
-            Section {
-                HStack(spacing: 12) {
-                    BrandMark(size: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(Brand.name).font(.headline)
-                        Text("iPhone 多功能工具").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 6)
-            }
+        Text(message)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color.black.opacity(0.78), in: Capsule())
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+    }
+}
 
-            Section {
-                LabeledContent("支持的系统", value: Brand.osRange)
-                LabeledContent("当前系统版本", value: UIDevice.current.systemVersion)
-            }
-
-            Section {
-                NavigationLink {
-                    SandboxTokenView()
-                } label: {
-                    Label("沙盒 Token", systemImage: "key.horizontal")
-                }
-                NavigationLink {
-                    LogView()
-                } label: {
-                    Label("会话日志", systemImage: "terminal")
-                }
-                NavigationLink {
-                    DiagnosticsView()
-                } label: {
-                    Label("诊断", systemImage: "stethoscope")
-                }
-            } footer: {
-                footer
+extension View {
+    /// Shows a transient copy bubble at the bottom of the screen.
+    func copyToast(message: Binding<String?>) -> some View {
+        overlay(alignment: .bottom) {
+            if let text = message.wrappedValue {
+                CopyToast(message: text)
+                    .padding(.bottom, 28)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .navigationTitle("关于")
+        .animation(.easeInOut(duration: 0.22), value: message.wrappedValue)
     }
+}
 
-    private var footer: some View {
-        Text("版本：\(Brand.version)")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+/// Copies text, fires haptic feedback, and shows the bubble via `toast`.
+func copyWithFeedback(_ text: String, toast: Binding<String?>, message: String = "已复制") {
+    UIPasteboard.general.string = text
+    UINotificationFeedbackGenerator().notificationOccurred(.success)
+    toast.wrappedValue = message
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+        if toast.wrappedValue == message { toast.wrappedValue = nil }
     }
 }
 
@@ -62,8 +51,18 @@ struct AboutView: View {
 struct SandboxTokenView: View {
     @State private var paths: [String] = Hotd0g.activeTokenPaths
     @State private var statusMessage: String?
+    @State private var toast: String?
     @State private var helperToken = Hotd0g.lastHelperToken
     @State private var isActivating = false
+
+    private var helperTokens: [String] {
+        helperToken
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private var hasImportedToken: Bool { !Hotd0g.savedTokenStrings.isEmpty }
 
     var body: some View {
         List {
@@ -78,41 +77,23 @@ struct SandboxTokenView: View {
                             Image(systemName: helperToken.isEmpty ? "bolt.horizontal.circle" : "checkmark.circle.fill")
                                 .foregroundStyle(helperToken.isEmpty ? Color.accentColor : Color.green)
                         }
-                        Text(isActivating ? "正在激活…" : "激活并复制 Token")
+                        Text(isActivating ? "正在激活…"
+                             : helperToken.isEmpty ? "激活并复制 Token"
+                             : "已激活，点击复制 Token")
                         Spacer(minLength: 0)
                     }
                 }
                 .disabled(isActivating)
 
-                if !helperToken.isEmpty {
-                    HStack {
-                        Text(helperToken)
-                            .font(.system(.footnote, design: .monospaced))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .textSelection(.enabled)
-                        Spacer(minLength: 8)
-                        Button {
-                            UIPasteboard.general.string = helperToken
-                            statusMessage = "Token 已复制到剪贴板。"
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("复制 Token")
-                    }
-                    Button(role: .destructive) {
-                        Hotd0g.lastHelperToken = ""
-                        helperToken = ""
-                        statusMessage = "已清除激活 Token。"
-                    } label: {
-                        Label("清除激活 Token", systemImage: "trash")
-                    }
+                ForEach(helperTokens, id: \.self) { token in
+                    Text(Self.displayLine(for: token))
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
                 }
             } header: {
                 Label("激活助手", systemImage: "key.horizontal")
-            } footer: {
-                Text("使用 Facet 的 hotd0g 权限激活并复制沙盒扩展 Token，其他 Bundle ID（另一份 Facet 或其他 hotd0g 工具）粘贴后即可使用，无需占用证书绑定的精确 App ID。需要当前签名能正常使用 hotd0g（通常描述文件需包含 com.apple.developer.siri 权限）。")
             }
 
             Section {
@@ -121,19 +102,19 @@ struct SandboxTokenView: View {
                 } label: {
                     Label("从剪贴板粘贴 Token", systemImage: "doc.on.clipboard")
                 }
-                if !paths.isEmpty {
+                .disabled(hasImportedToken)
+                if hasImportedToken {
                     Button(role: .destructive) {
                         Hotd0g.clearImportedTokens()
-                        paths = []
+                        paths = Hotd0g.activeTokenPaths
                         statusMessage = "已清除导入的 Token。"
                     } label: {
                         Label("清除已导入 Token", systemImage: "trash")
+                            .foregroundStyle(.red)
                     }
                 }
             } header: {
                 Text("导入 Token 到当前 Bundle ID")
-            } footer: {
-                Text("粘贴从 YangJiiii/blobswap（hotd0g 激活助手）或另一份 Facet 复制的沙盒 Token，即可让 Facet 使用任意 Bundle ID 共存安装，无需占用证书绑定的精确 App ID。")
             }
 
             if !paths.isEmpty {
@@ -142,13 +123,15 @@ struct SandboxTokenView: View {
                         Text(p)
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
                     }
                 }
             }
-
         }
         .navigationTitle("沙盒 Token")
         .navigationBarTitleDisplayMode(.inline)
+        .copyToast(message: $toast)
         .onAppear {
             paths = Hotd0g.activeTokenPaths
             autoActivateIfNeeded()
@@ -163,6 +146,18 @@ struct SandboxTokenView: View {
         }
     }
 
+    /// "first8…/path" display for one token.
+    private static func displayLine(for token: String) -> String {
+        let head = String(token.prefix(8))
+        if let last = token.split(separator: ";").last {
+            let path = String(last).trimmingCharacters(in: .whitespacesAndNewlines)
+            if path.hasPrefix("/") {
+                return head + "…" + path
+            }
+        }
+        return head + "…"
+    }
+
     private func autoActivateIfNeeded() {
         guard !isActivating else { return }
         guard !Hotd0g.isHelperActivatedThisSession || helperToken.isEmpty else { return }
@@ -171,6 +166,10 @@ struct SandboxTokenView: View {
     }
 
     private func activateAndCopy() {
+        if !helperToken.isEmpty {
+            copyWithFeedback(helperToken, toast: $toast)
+            return
+        }
         runActivation(copyToClipboard: true, showAlert: true)
     }
 
@@ -184,16 +183,12 @@ struct SandboxTokenView: View {
                 if result.succeeded {
                     helperToken = result.combinedToken
                     if copyToClipboard {
-                        UIPasteboard.general.string = result.combinedToken
+                        copyWithFeedback(result.combinedToken, toast: $toast)
                     }
                     paths = Hotd0g.activeTokenPaths
-                    if showAlert {
-                        if result.errors.isEmpty {
-                            statusMessage = "激活成功，Token 已复制到剪贴板。"
-                        } else {
-                            statusMessage = "Token 已复制到剪贴板，但部分路径激活失败：" +
-                                "\n" + result.errors.joined(separator: "\n")
-                        }
+                    if showAlert && !result.errors.isEmpty {
+                        statusMessage = "Token 已复制到剪贴板，但部分路径激活失败："
+                            + "\n" + result.errors.joined(separator: "\n")
                     }
                 } else {
                     helperToken = Hotd0g.lastHelperToken
@@ -230,10 +225,18 @@ struct DiagnosticsView: View {
     @EnvironmentObject private var statusBar: StatusBarModel
     @State private var text = ""
     @State private var running = false
-    @State private var copied = false
+    @State private var toast: String?
 
     var body: some View {
         List {
+            Section {
+                Button {
+                    copyWithFeedback(text, toast: $toast)
+                } label: {
+                    Label("复制诊断", systemImage: "doc.on.doc")
+                }
+                .disabled(text.isEmpty)
+            }
             if running {
                 Section {
                     HStack {
@@ -248,18 +251,12 @@ struct DiagnosticsView: View {
                     Text(text)
                         .font(.caption2.monospaced())
                         .textSelection(.enabled)
-                    Button {
-                        UIPasteboard.general.string = text
-                        copied = true
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-                    } label: {
-                        Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    }
                 }
             }
         }
         .navigationTitle("诊断")
         .navigationBarTitleDisplayMode(.inline)
+        .copyToast(message: $toast)
         .task { await run() }
     }
 

@@ -39,25 +39,25 @@ struct ToolsView: View {
             ToolEntry(icon: "square.grid.2x2",
                       title: "自定义应用图标",
                       destination: AnyView(IconThemeTool())),
-            ToolEntry(icon: "circle.grid.3x3.fill",
-                      title: "锁屏密码主题",
-                      destination: AnyView(LockScreenTool(refreshSpringBoard: { model.confirmRespring(title: "确认一键刷新SpringBoard？") }))),
+            ToolEntry(icon: "waveform",
+                      title: "通话录音提示音",
+                      destination: AnyView(CallToneTool())),
         ]
     }
 
     // Group 3: other tools, with the respring action last.
     private var utilityTools: [ToolEntry] {
         [
-            ToolEntry(icon: "waveform",
-                      title: "通话录音提示音",
-                      destination: AnyView(CallToneTool())),
-            ToolEntry(icon: "arrow.left.arrow.right",
-                      title: "设置转移",
-                      destination: AnyView(SettingsTransfer())),
             ToolEntry(icon: "arrow.clockwise",
                       title: "一键刷新SpringBoard",
                       foregroundColor: .black,
                       action: { model.confirmRespring(title: "确认一键刷新SpringBoard？") }),
+            ToolEntry(icon: "key.horizontal",
+                      title: "沙盒 Token",
+                      destination: AnyView(SandboxTokenView())),
+            ToolEntry(icon: "stethoscope",
+                      title: "诊断",
+                      destination: AnyView(DiagnosticsView())),
         ]
     }
 
@@ -79,6 +79,13 @@ struct ToolsView: View {
                 ForEach(utilityTools) { tool in
                     toolRow(tool)
                 }
+            } footer: {
+                Text("版本：\(Brand.version)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
             }
         }
         .listSectionSpacing(18)

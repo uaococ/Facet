@@ -62,39 +62,3 @@ struct ShareSheet: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
-
-struct LogView: View {
-    @ObservedObject private var log = FacetLog.shared
-    @State private var export: TemporaryExport?
-
-    private func shareLog() {
-        guard !log.lines.isEmpty else { return }
-        let name = "Facet-session-\(Int(Date.now.timeIntervalSince1970)).log"
-        export = try? TemporaryExport(data: Data(log.text.utf8), name: name)
-    }
-
-    var body: some View {
-        ScrollView {
-            Text(log.lines.isEmpty ? "暂无活动。" : log.text)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding()
-                .environment(\.layoutDirection, .leftToRight)
-        }
-        .navigationTitle("会话日志")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { shareLog() } label: { Image(systemName: "square.and.arrow.up") }
-                    .disabled(log.lines.isEmpty)
-                    .accessibilityLabel("分享日志")
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("清除") { log.clear() }
-                    .disabled(log.lines.isEmpty)
-            }
-        }
-        .sheet(item: $export) { ShareSheet(export: $0) }
-    }
-}

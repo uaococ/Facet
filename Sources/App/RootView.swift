@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //
 //  RootView.swift
-//  Facet root: WQ / hotd0g / About tabs.
+//  Facet root: WQ / hotd0g tabs.
 //
 
 import SwiftUI
@@ -18,9 +18,6 @@ struct RootView: View {
             NavigationStack { ToolsView() }
                 .tabItem { Label("hotd0g", systemImage: "square.grid.2x2") }
                 .tag(1)
-            NavigationStack { AboutView() }
-                .tabItem { Label("关于", systemImage: "info.circle") }
-                .tag(2)
         }
         .tint(.blue)
         .background(Color(.systemGroupedBackground).ignoresSafeArea())

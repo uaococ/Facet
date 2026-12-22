@@ -2,6 +2,15 @@
 
 English | [简体中文](CHANGELOG_ZH-CN.md)
 
+## [0.2.6-20261222.1] - 2026-12-22
+
+### Removed & Adjusted
+
+- **Removed Lock Screen Passcode Theme, Settings Transfer, Session Log, and the About tab**: entries and code deleted; Sandbox Token and Diagnostics moved into the third Tools group (below Refresh SpringBoard), keeping 11 tool rows; version shown at the bottom of both the WQ and Tools pages.
+- **Call Recording Tone** moved below Custom App Icons; the Backup section is gone, backup state now shows as a capsule on the status card.
+- **Sandbox Token page redesigned**: shows "Activated, tap to copy Token" with bubble + haptic copy feedback, one token per line (first 8 chars…path), paste disabled when already imported, red clear button, explanatory text and Clear Activation Token removed.
+- **Diagnostics page**: copy button moved to the top with bubble + haptic feedback.
+
 ## [0.2.6-20261221.4] - 2026-12-21
 
 ### Removed
