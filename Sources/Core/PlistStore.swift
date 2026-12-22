@@ -169,7 +169,7 @@ final class PlistStore {
             let value = current[key]
             guard let originalValue = original.first else { return value != nil }
             guard let value else { return true }
-            return !((value as? NSObject)?.isEqual(originalValue) ?? "\(value)" == "\(originalValue)")
+            return !((value as? NSObject)?.isEqual(originalValue) ?? ("\(value)" == "\(originalValue)"))
         }
         guard saved.count != before else { return }
         if saved.isEmpty {
@@ -322,7 +322,7 @@ final class PlistStore {
                 let current = value(forKey: key, domain: domain)
                 guard let originalValue = saved[key]?.first else { return current != nil }
                 guard let current else { return true }
-                return !((current as? NSObject)?.isEqual(originalValue) ?? "\(current)" == "\(originalValue)")
+                return !((current as? NSObject)?.isEqual(originalValue) ?? ("\(current)" == "\(originalValue)"))
             }
             lines.append("\(domain.rawValue): written=\(changed.count)")
             var sample: [String] = []
