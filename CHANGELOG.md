@@ -2,6 +2,14 @@
 
 English | [简体中文](CHANGELOG_ZH-CN.md)
 
+## [0.2.6-20261223.1] - 2026-12-23
+
+### Removed & Adjusted
+
+- **Token page simplified**: import / clear-imported / effective-paths sections and section headers removed (this app exports tokens, it does not import them); diagnostics moved from SP into the Token page without a copy button; version footer now only on the Token page; entering the Token page re-activates and re-runs diagnostics. Token rows keep a fixed font size with middle truncation for long paths.
+- **MobileGestalt cache token is process-bound**: it is no longer shown or copied (only the four transferable tokens are); diagnostics still checks all five paths.
+- **Diagnostics layout**: read/write result now leads each path line.
+
 ## [0.2.6-20261222.1] - 2026-12-22
 
 ### Added

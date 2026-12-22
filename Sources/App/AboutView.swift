@@ -49,20 +49,27 @@ func copyWithFeedback(_ text: String, toast: Binding<String?>, message: String =
 // MARK: - Sandbox Token (blobswap)
 
 struct SandboxTokenView: View {
-    @State private var paths: [String] = Hotd0g.activeTokenPaths
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var springboard: SpringBoardModel
+    @EnvironmentObject private var statusBar: StatusBarModel
+    @State private var diagText = ""
+    @State private var diagRunning = false
     @State private var statusMessage: String?
     @State private var toast: String?
     @State private var helperToken = Hotd0g.lastHelperToken
     @State private var isActivating = false
 
+    /// Transferable tokens only. The MobileGestalt cache token is bound to
+    /// this process, so it is neither shown nor copied (diagnostics still
+    /// checks all five paths).
     private var helperTokens: [String] {
         helperToken
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && !$0.hasSuffix(Hotd0g.mgCachePath) }
     }
 
-    private var hasImportedToken: Bool { !Hotd0g.savedTokenStrings.isEmpty }
+    private var copyableToken: String { helperTokens.joined(separator: "\n") }
 
     var body: some View {
         List {
@@ -90,51 +97,38 @@ struct SandboxTokenView: View {
                         .font(.caption.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.6)
+                        .truncationMode(.middle)
                 }
-            } header: {
-                Label("激活助手", systemImage: "key.horizontal")
             }
 
             Section {
-                Button {
-                    pasteFromClipboard()
-                } label: {
-                    Label("从剪贴板粘贴 Token", systemImage: "doc.on.clipboard")
-                }
-                .disabled(hasImportedToken)
-                if hasImportedToken {
-                    Button(role: .destructive) {
-                        Hotd0g.clearImportedTokens()
-                        paths = Hotd0g.activeTokenPaths
-                        statusMessage = "已清除导入的 Token。"
-                    } label: {
-                        Label("清除已导入 Token", systemImage: "trash")
-                            .foregroundStyle(.red)
+                if diagRunning {
+                    HStack {
+                        Text("诊断")
+                        Spacer()
+                        ProgressView()
                     }
                 }
-            } header: {
-                Text("导入 Token 到当前 Bundle ID")
-            }
-
-            if !paths.isEmpty {
-                Section("已生效路径") {
-                    ForEach(paths, id: \.self) { p in
-                        Text(p)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                    }
+                if !diagText.isEmpty {
+                    Text(diagText)
+                        .font(.caption2.monospaced())
+                        .textSelection(.enabled)
                 }
+            } footer: {
+                Text("版本：\(Brand.version)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
             }
         }
         .navigationTitle("Token")
         .navigationBarTitleDisplayMode(.large)
         .copyToast(message: $toast)
         .onAppear {
-            paths = Hotd0g.activeTokenPaths
-            autoActivateIfNeeded()
+            runActivation(copyToClipboard: false, showAlert: false)
+            Task { await runDiagnostics() }
         }
         .alert(Brand.name, isPresented: Binding(
             get: { statusMessage != nil },
@@ -158,16 +152,9 @@ struct SandboxTokenView: View {
         return head + "…"
     }
 
-    private func autoActivateIfNeeded() {
-        guard !isActivating else { return }
-        guard !Hotd0g.isHelperActivatedThisSession || helperToken.isEmpty else { return }
-        guard Hotd0g.isUnsandboxed || !Hotd0g.bundleMismatch() else { return }
-        runActivation(copyToClipboard: false, showAlert: false)
-    }
-
     private func activateAndCopy() {
         if !helperToken.isEmpty {
-            copyWithFeedback(helperToken, toast: $toast)
+            copyWithFeedback(copyableToken, toast: $toast)
             return
         }
         runActivation(copyToClipboard: true, showAlert: true)
@@ -183,9 +170,8 @@ struct SandboxTokenView: View {
                 if result.succeeded {
                     helperToken = result.combinedToken
                     if copyToClipboard {
-                        copyWithFeedback(result.combinedToken, toast: $toast)
+                        copyWithFeedback(copyableToken, toast: $toast)
                     }
-                    paths = Hotd0g.activeTokenPaths
                     if showAlert && !result.errors.isEmpty {
                         statusMessage = "Token 已复制到剪贴板，但部分路径激活失败："
                             + "\n" + result.errors.joined(separator: "\n")
@@ -201,78 +187,19 @@ struct SandboxTokenView: View {
         }
     }
 
-    private func pasteFromClipboard() {
-        guard let raw = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else {
-            statusMessage = "剪贴板为空。"
-            return
-        }
-        let result = Hotd0g.importTokens(raw)
-        paths = Hotd0g.activeTokenPaths
-        if result.consumed > 0 {
-            statusMessage = "Token 已导入并激活。"
-        } else {
-            statusMessage = "无效或已失效的沙盒 Token。"
-        }
-    }
-}
-
-// MARK: - Diagnostics
-
-struct DiagnosticsView: View {
-    @EnvironmentObject private var model: AppModel
-    @EnvironmentObject private var springboard: SpringBoardModel
-    @EnvironmentObject private var statusBar: StatusBarModel
-    @State private var text = ""
-    @State private var running = false
-    @State private var toast: String?
-
-    var body: some View {
-        List {
-            Section {
-                Button {
-                    copyWithFeedback(text, toast: $toast)
-                } label: {
-                    Label("复制诊断", systemImage: "doc.on.doc")
-                }
-                .disabled(text.isEmpty)
-            }
-            if running {
-                Section {
-                    HStack {
-                        Text("诊断")
-                        Spacer()
-                        ProgressView()
-                    }
-                }
-            }
-            if !text.isEmpty {
-                Section {
-                    Text(text)
-                        .font(.caption2.monospaced())
-                        .textSelection(.enabled)
-                }
-            }
-        }
-        .navigationTitle("诊断")
-        .navigationBarTitleDisplayMode(.inline)
-        .copyToast(message: $toast)
-        .task { await run() }
-    }
-
-    private func run() async {
-        guard !running else { return }
-        running = true
+    private func runDiagnostics() async {
+        guard !diagRunning else { return }
+        diagRunning = true
         await model.runDiagnostics()
         await springboard.runDiagnostics()
         await statusBar.runDiagnostics()
         let wallet = model.diagnostics
         let board = springboard.diagnostics
         let bar = statusBar.diagnostics
-        text = await Task.detached {
+        diagText = await Task.detached {
             Self.simplified(wallet: wallet, board: board, bar: bar)
         }.value
-        running = false
+        diagRunning = false
     }
 
     /// Short, readable diagnostics: one line per check, including the five
@@ -294,7 +221,7 @@ struct DiagnosticsView: View {
                 && ((try? fm.contentsOfDirectory(atPath: path)) != nil)
             let writable = fm.isWritableFile(atPath: path)
             if readable && writable { okCount += 1 }
-            tokenLines.append("\(readable && writable ? "✓" : "✗") \(path)（读\(readable ? "✓" : "✗") 写\(writable ? "✓" : "✗")）")
+            tokenLines.append("\(readable && writable ? "✓" : "✗")（读\(readable ? "✓" : "✗") 写\(writable ? "✓" : "✗")）\(path)")
         }
         lines.append("")
         lines.append("Token 路径 \(okCount)/\(paths.count) 可读写")

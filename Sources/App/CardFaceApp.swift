@@ -15,7 +15,6 @@ struct FacetApp: App {
     @StateObject private var badges = BadgeModel()
 
     init() {
-        Hotd0g.consumeSavedTokens()
     }
 
     var body: some Scene {

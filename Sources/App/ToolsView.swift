@@ -52,9 +52,6 @@ struct ToolsView: View {
                       title: "一键刷新SpringBoard",
                       foregroundColor: .black,
                       action: { model.confirmRespring(title: "确认一键刷新SpringBoard？") }),
-            ToolEntry(icon: "stethoscope",
-                      title: "诊断",
-                      destination: AnyView(DiagnosticsView())),
         ]
     }
 
@@ -76,13 +73,6 @@ struct ToolsView: View {
                 ForEach(utilityTools) { tool in
                     toolRow(tool)
                 }
-            } footer: {
-                Text("版本：\(Brand.version)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
             }
         }
         .listSectionSpacing(18)

@@ -73,7 +73,6 @@ enum Hotd0g {
 
     // MARK: - External sandbox tokens (blobswap / hotd0g helper compatibility)
 
-    private static let tokenDefaultsKey = "Facet.sandboxTokens.v1"
     private static let tokenLock = NSLock()
     private static var consumedRoots: Set<String> = []
 
@@ -81,17 +80,6 @@ enum Hotd0g {
         tokenLock.lock()
         defer { tokenLock.unlock() }
         return consumedRoots.sorted()
-    }
-
-    static var savedTokenStrings: [String] {
-        UserDefaults.standard.stringArray(forKey: tokenDefaultsKey) ?? []
-    }
-
-    private static func extractPath(from token: String) -> String? {
-        let parts = token.split(separator: ";")
-        guard let last = parts.last else { return nil }
-        let path = String(last).trimmingCharacters(in: .whitespacesAndNewlines)
-        return path.hasPrefix("/") ? path : nil
     }
 
     private static func normalizePath(_ path: String) -> String {
@@ -113,65 +101,6 @@ enum Hotd0g {
             }
         }
         return false
-    }
-
-    /// Consumes any previously saved external sandbox tokens on launch.
-    @discardableResult
-    static func consumeSavedTokens() -> [String] {
-        let saved = savedTokenStrings
-        guard !saved.isEmpty else { return [] }
-        var okRoots: Set<String> = []
-        for raw in saved {
-            if hd_consume_token(raw) >= 0, let p = extractPath(from: raw) {
-                okRoots.insert(normalizePath(p))
-            }
-        }
-        tokenLock.lock()
-        consumedRoots.formUnion(okRoots)
-        let all = consumedRoots.sorted()
-        tokenLock.unlock()
-        return all
-    }
-
-    /// Parses one or more newline-separated sandbox-extension tokens (e.g. copied
-    /// from YangJiiii/blobswap), consumes them immediately, and persists valid ones.
-    @discardableResult
-    static func importTokens(_ raw: String) -> (consumed: Int, paths: [String]) {
-        let candidates = raw
-            .components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-
-        var validTokens = savedTokenStrings
-        var consumedCount = 0
-        var addedPaths: [String] = []
-
-        for tok in candidates {
-            if hd_consume_token(tok) >= 0 {
-                consumedCount += 1
-                if let p = extractPath(from: tok) {
-                    let norm = normalizePath(p)
-                    tokenLock.lock()
-                    consumedRoots.insert(norm)
-                    tokenLock.unlock()
-                    addedPaths.append(norm)
-                }
-                if !validTokens.contains(tok) {
-                    validTokens.append(tok)
-                }
-            }
-        }
-        if consumedCount > 0 {
-            UserDefaults.standard.set(validTokens, forKey: tokenDefaultsKey)
-        }
-        return (consumedCount, addedPaths)
-    }
-
-    static func clearImportedTokens() {
-        UserDefaults.standard.removeObject(forKey: tokenDefaultsKey)
-        tokenLock.lock()
-        consumedRoots.removeAll()
-        tokenLock.unlock()
     }
 
     // MARK: - Activation helper (issue tokens for other Bundle IDs)
@@ -215,22 +144,12 @@ enum Hotd0g {
     }
 
     private static let helperTokenDefaultsKey = "Facet.helperToken.v1"
-    private static var helperActivatedFlag = false
-
-    static var isHelperActivatedThisSession: Bool {
-        tokenLock.lock()
-        defer { tokenLock.unlock() }
-        return helperActivatedFlag
-    }
 
     static var lastHelperToken: String {
         get { UserDefaults.standard.string(forKey: helperTokenDefaultsKey) ?? "" }
         set {
             if newValue.isEmpty {
                 UserDefaults.standard.removeObject(forKey: helperTokenDefaultsKey)
-                tokenLock.lock()
-                helperActivatedFlag = false
-                tokenLock.unlock()
             } else {
                 UserDefaults.standard.set(newValue, forKey: helperTokenDefaultsKey)
             }
@@ -247,8 +166,8 @@ enum Hotd0g {
     }
 
     /// Grants the supported roots and issues transferable read-write
-    /// sandbox-extension tokens that another Bundle ID can consume through
-    /// `importTokens(_:)`. Mirrors the activation helper in
+    /// sandbox-extension tokens that another Bundle ID can consume.
+    /// Mirrors the activation helper in
     /// YangJiiii/blobswap, so a different Bundle ID (including another Facet
     /// build) can run alongside this one on a single explicit App ID profile.
     static func activateHelper() -> HelperActivationResult {
@@ -297,9 +216,6 @@ enum Hotd0g {
         let combined = tokens.joined(separator: "\n")
         if !combined.isEmpty {
             lastHelperToken = combined
-            tokenLock.lock()
-            helperActivatedFlag = true
-            tokenLock.unlock()
         }
         return HelperActivationResult(tokens: tokens, paths: paths, errors: errors)
     }
