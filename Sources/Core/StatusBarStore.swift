@@ -234,31 +234,18 @@ final class StatusBarStore {
     private func backupOriginalIfNeeded(_ log: (String) -> Void) throws {
         migrateLegacyIfNeeded()
         try Hotd0g.ensureDirectory(inPlaceDir)
-        if !Hotd0g.fileExists(inPlaceBackupPath) {
-            if let data = try Hotd0g.readOptional(file) {
-                try Hotd0g.writeCreating(inPlaceBackupPath, data)
-                log("backed up original statusBarOverrides (\(data.count)B)")
+        // Only back up the format this iOS actually uses (Tina's request):
+        // iOS 27+ archive, earlier the classic struct. One backup file.
+        let livePath = usesArchive ? archiveFile : file
+        let backupPath = usesArchive ? inPlaceArchiveBackupPath : inPlaceBackupPath
+        let name = (livePath as NSString).lastPathComponent
+        if !Hotd0g.fileExists(backupPath) {
+            if let data = try Hotd0g.readOptional(livePath) {
+                try Hotd0g.writeCreating(backupPath, data)
+                log("backed up original \(name) (\(data.count)B)")
             } else {
-                try Hotd0g.writeCreating(inPlaceBackupPath, Data())
-                log("no original statusBarOverrides; recorded empty backup")
-            }
-        } else {
-            // Touch backup timestamp on each operation while preserving original payload
-            if let orig = try? Hotd0g.readOptional(inPlaceBackupPath) {
-                try? Hotd0g.writeCreating(inPlaceBackupPath, orig)
-            }
-        }
-        if !Hotd0g.fileExists(inPlaceArchiveBackupPath) {
-            if let data = try Hotd0g.readOptional(archiveFile) {
-                try Hotd0g.writeCreating(inPlaceArchiveBackupPath, data)
-                log("backed up original StatusBarOverrides.archive (\(data.count)B)")
-            } else {
-                try Hotd0g.writeCreating(inPlaceArchiveBackupPath, Data())
-                log("no original StatusBarOverrides.archive; recorded empty backup")
-            }
-        } else {
-            if let orig = try? Hotd0g.readOptional(inPlaceArchiveBackupPath) {
-                try? Hotd0g.writeCreating(inPlaceArchiveBackupPath, orig)
+                try Hotd0g.writeCreating(backupPath, Data())
+                log("no original \(name); recorded empty backup")
             }
         }
     }
