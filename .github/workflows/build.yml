@@ -13,6 +13,10 @@ on:
         description: Branch, tag, or commit to build
         type: string
         default: main
+      publish:
+        description: Publish a release from this same build (one round, no second tag build)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -105,12 +109,14 @@ jobs:
           retention-days: 14
 
       - name: Publish release assets
-        if: env.TAG != ''
+        if: env.TAG != '' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.build.outputs.version }}
           IPA: ${{ steps.build.outputs.ipa }}
           TIPA: ${{ steps.build.outputs.tipa }}
         run: |
+          TAG="${TAG:-v$VERSION}"
           version="${TAG#v}"
           notes="$RUNNER_TEMP/release-notes.md"
           : > "$notes"
@@ -126,7 +132,7 @@ jobs:
             printf 'Facet %s\n' "$TAG" >> "$notes"
           fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag \
+            gh release create "$TAG" --target "$GITHUB_SHA" \
               --title "Facet $TAG" --notes-file "$notes"
           fi
           assets=("$IPA")
