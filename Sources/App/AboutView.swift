@@ -74,6 +74,24 @@ struct SandboxTokenView: View {
     var body: some View {
         List {
             Section {
+                if diagText.isEmpty {
+                    HStack {
+                        Text("诊断")
+                        Spacer()
+                        ProgressView()
+                    }
+                } else {
+                    // Keep the previous result on screen while re-running so
+                    // the section does not flicker on every entry.
+                    Text(diagText)
+                        .font(.caption2.monospaced())
+                        .textSelection(.enabled)
+                }
+            } header: {
+                Text("运行状态")
+            }
+
+            Section {
                 Button {
                     activateAndCopy()
                 } label: {
@@ -99,22 +117,8 @@ struct SandboxTokenView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-            }
-
-            Section {
-                if diagText.isEmpty {
-                    HStack {
-                        Text("诊断")
-                        Spacer()
-                        ProgressView()
-                    }
-                } else {
-                    // Keep the previous result on screen while re-running so
-                    // the section does not flicker on every entry.
-                    Text(diagText)
-                        .font(.caption2.monospaced())
-                        .textSelection(.enabled)
-                }
+            } header: {
+                Text("Token")
             } footer: {
                 Text("版本：\(Brand.version)")
                     .font(.caption)
@@ -123,6 +127,7 @@ struct SandboxTokenView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
             }
+
         }
         .navigationTitle("Token")
         .navigationBarTitleDisplayMode(.large)

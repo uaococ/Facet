@@ -4,6 +4,7 @@ English | [简体中文](CHANGELOG_ZH-CN.md)
 
 ## [0.2.6-20261223.3] - 2026-12-23
 
+- **Token page**: diagnostics card (titled 运行状态) moves above the Token card.
 - **Copy toast**: white background with dark text instead of black.
 
 ## [0.2.6-20261223.2] - 2026-12-23
