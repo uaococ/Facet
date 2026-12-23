@@ -2,6 +2,10 @@
 
 English | [简体中文](CHANGELOG_ZH-CN.md)
 
+## [0.2.6-20261223.4] - 2026-12-23
+
+- **iOS 27.3+ MobileGestalt race route**: the Splork container-root race is back, with the GestaltX 1.2.4 fixes (120-attempt sweep, crash-recoverable swap, verify-miss retry, container UUID resync, LiveContainer protected-group refusal). iOS <= 27.2 keeps the legacy symlink route.
+
 ## [0.2.6-20261223.3] - 2026-12-23
 
 - **Token copy row**: status plus a blue copy capsule; separators full width.

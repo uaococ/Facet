@@ -10,8 +10,16 @@
 //               directory, then issue class 7 / part 3 with type3 flags
 //               (0x8100000000) and consume the returned scope.
 //
-//  Tina is on iOS 27.2.1, so only the legacy route is included (no 27.3+ race).
-//  It produces: com.apple.app-sandbox.read-write over
+//  iOS 27.3+:  hotd0g PhotosFileProvider grants write access to the AppGroup
+//               parent; during a single class 7 / part 3 query
+//               (0xA300000000) the App Group container root is swapped to a
+//               symlink at the MobileGestalt container after verify and
+//               before token encoding (Splork race, GestaltX 1.2.4 fixes:
+//               120-attempt sweep, crash-recoverable swap backup, verify-miss
+//               retry without orphaning the container, container UUID resync,
+//               LiveContainer protected-group refusal).
+//
+//  Both routes produce: com.apple.app-sandbox.read-write over
 //  .../systemgroup.com.apple.mobilegestaltcache/Library/Caches.
 
 #ifndef CacheTokenAccess_h
@@ -20,12 +28,12 @@
 #import <Foundation/Foundation.h>
 
 /// Issues (and consumes, so this process gains read-write access) a
-/// transferable type3 sandbox-extension token for the MobileGestalt Caches
-/// directory, via the Splork legacy symlink query (iOS <= 27.2). The token
-/// and its consumed handle are cached for the process lifetime.
+/// type3 sandbox-extension token for the MobileGestalt Caches directory:
+/// legacy symlink query on iOS <= 27.2, container-root race on iOS 27.3+.
+/// The token and its consumed handle are cached for the process lifetime.
 ///
 /// Returns @{ @"ok": @YES/@NO, @"token": NSString (on success),
-///            @"path": NSString, @"mode": @"legacy",
+///            @"path": NSString, @"mode": @"legacy"|@"race",
 ///            @"lines": [NSString] }.
 __attribute__((swift_attr("nonisolated")))
 NSDictionary *hd_cache_issue_token(void);
