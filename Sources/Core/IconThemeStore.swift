@@ -448,8 +448,13 @@ final class IconThemeStore {
     private func ensureDirectory(_ path: String) throws {
         var isDir: ObjCBool = false
         if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue { return }
-        if mkdir(path, 0o755) != 0, errno != EEXIST {
-            throw IconThemeError.io("mkdir \(path): \(String(cString: strerror(errno)))")
+        // Plain mkdir fails with EPERM under /var/mobile/Library/WebClips when
+        // the sandbox extension lease is not active in this process; route
+        // through Hotd0g, which re-grants the parent before creating.
+        do {
+            try Hotd0g.ensureDirectory(path)
+        } catch {
+            throw IconThemeError.io("mkdir \(path): \(error.localizedDescription)")
         }
     }
 

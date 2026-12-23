@@ -2,6 +2,10 @@
 
 [English](CHANGELOG.md) | 简体中文
 
+## [0.2.6-20261224.1] - 2026-12-24
+
+- **自定义图标**：建 WebClip 文件夹前重新授权，修复「Operation not permitted」。
+
 ## [0.2.6-20261223.4] - 2026-12-23
 
 - **iOS 27.3+ MobileGestalt 竞态线路**：加回 Splork 容器根竞态，带 GestaltX 1.2.4 修复（120 次扫掠、交换崩溃可恢复、verify miss 重试不丢容器、容器 UUID 变化重同步、LiveContainer 受保护组拒绝）。iOS ≤27.2 保持旧符号链接路线。
