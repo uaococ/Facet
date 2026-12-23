@@ -119,7 +119,7 @@ struct AirDropTool: View {
                 Toggle(isOn: $model.unlimitedEveryone) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("Keep AirDrop on “Everyone” permanently"))
-                        Text(L("Writes OverrideTimeLimitEveryoneMode = true to com.apple.sharingd.plist. Works on all devices including Mainland China (CN) models."))
+                        Text("解除「对所有人」10 分钟后自动掉回「仅限联系人」的限制。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
