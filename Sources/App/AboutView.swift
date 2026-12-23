@@ -92,23 +92,29 @@ struct SandboxTokenView: View {
             }
 
             Section {
-                Button {
-                    activateAndCopy()
-                } label: {
-                    HStack(spacing: 8) {
-                        if isActivating && helperToken.isEmpty {
-                            ProgressView()
-                        } else {
-                            Image(systemName: helperToken.isEmpty ? "bolt.horizontal.circle" : "checkmark.circle.fill")
-                                .foregroundStyle(helperToken.isEmpty ? Color.accentColor : Color.green)
-                        }
-                        Text(helperToken.isEmpty
-                             ? (isActivating ? "正在激活…" : "激活并复制 Token")
-                             : "已激活，点击复制 Token")
-                        Spacer(minLength: 0)
+                HStack(spacing: 8) {
+                    if isActivating && helperToken.isEmpty {
+                        ProgressView()
+                    } else {
+                        Image(systemName: helperToken.isEmpty ? "bolt.horizontal.circle" : "checkmark.circle.fill")
+                            .foregroundStyle(helperToken.isEmpty ? Color.accentColor : Color.green)
                     }
+                    Text(helperToken.isEmpty
+                         ? (isActivating ? "正在激活…" : "未激活")
+                         : "已激活")
+                    Spacer(minLength: 0)
+                    Button(helperToken.isEmpty ? "激活并复制" : "复制") {
+                        activateAndCopy()
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                    .background(Color.accentColor, in: Capsule())
+                    .buttonStyle(.plain)
+                    .disabled(isActivating)
                 }
-                .disabled(isActivating)
+                .listRowSeparator(.hidden)
 
                 ForEach(helperTokens, id: \.self) { token in
                     Text(Self.displayLine(for: token))
@@ -116,6 +122,7 @@ struct SandboxTokenView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
                 }
             } header: {
                 Text("Token")
