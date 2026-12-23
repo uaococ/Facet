@@ -14,10 +14,10 @@ struct CopyToast: View {
     var body: some View {
         Text(message)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Color.black.opacity(0.78), in: Capsule())
+            .background(Color.white, in: Capsule())
             .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
     }
 }
