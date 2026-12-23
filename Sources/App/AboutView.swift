@@ -114,7 +114,7 @@ struct SandboxTokenView: View {
                     .buttonStyle(.plain)
                     .disabled(isActivating)
                 }
-                .listRowSeparator(.hidden)
+                .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                 ForEach(helperTokens, id: \.self) { token in
                     Text(Self.displayLine(for: token))
