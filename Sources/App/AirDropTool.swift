@@ -14,38 +14,29 @@ final class AirDropModel: ObservableObject {
     static let discoverableKey = "DiscoverableMode"
 
     @Published var unlimitedEveryone = false
-    @Published var setEveryoneNow = false
     @Published var currentDiscoverable = ""
     @Published var diskUnlimited = false
-    @Published var hasBackup = false
     @Published var busy = false
     @Published var busyTitle = ""
     @Published var log: [String] = []
     @Published var alertMessage: String?
 
     private var baselineUnlimited = false
-    private var baselineSetEveryone = false
 
-    var isDirty: Bool {
-        unlimitedEveryone != baselineUnlimited || (unlimitedEveryone && setEveryoneNow != baselineSetEveryone)
-    }
+    var isDirty: Bool { unlimitedEveryone != baselineUnlimited }
 
     func load() async {
         let store = PlistStore.shared
-        let snap = await Task.detached { () -> (Bool, String, Bool) in
+        let snap = await Task.detached { () -> (Bool, String) in
             let dict = store.dictionary(for: .sharingd)
             let unlim = (dict[Self.overrideKey] as? NSNumber)?.boolValue == true
             let mode = (dict[Self.discoverableKey] as? String) ?? ""
-            let bak = store.hasBackup(.sharingd)
-            return (unlim, mode, bak)
+            return (unlim, mode)
         }.value
         diskUnlimited = snap.0
         unlimitedEveryone = snap.0
         baselineUnlimited = snap.0
         currentDiscoverable = snap.1
-        setEveryoneNow = (snap.1 == "Everyone")
-        baselineSetEveryone = setEveryoneNow
-        hasBackup = snap.2
     }
 
     func apply() async {
@@ -55,24 +46,14 @@ final class AirDropModel: ObservableObject {
         log = []
         let collector = LineCollector(tag: "airdrop")
         let wantUnlimited = unlimitedEveryone
-        let wantEveryoneMode = unlimitedEveryone && setEveryoneNow
-        let prevEveryoneMode = baselineSetEveryone
         let store = PlistStore.shared
 
         let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
             do {
                 var changes: [String: Any?] = [:]
-                if wantUnlimited {
-                    changes.updateValue(true, forKey: Self.overrideKey)
-                    if wantEveryoneMode {
-                        changes.updateValue("Everyone", forKey: Self.discoverableKey)
-                    }
-                } else {
-                    changes.updateValue(nil, forKey: Self.overrideKey)
-                    if prevEveryoneMode && !wantEveryoneMode {
-                        // Leave user's current DiscoverableMode untouched when turning off override
-                    }
-                }
+                // Only the 10-minute-limit override; the receiving mode itself
+                // is the user's to switch in system settings.
+                changes.updateValue(wantUnlimited ? true : nil, forKey: Self.overrideKey)
                 _ = try store.write(.sharingd, changes: changes, log: { collector.add($0) })
                 return .success(())
             } catch {
@@ -92,37 +73,10 @@ final class AirDropModel: ObservableObject {
         }
     }
 
-    func restoreOriginal() async {
-        guard !busy else { return }
-        busy = true
-        busyTitle = L("Restoring…")
-        log = []
-        let collector = LineCollector(tag: "airdrop")
-        let store = PlistStore.shared
-        let result: Result<Void, Error> = await Task.detached(priority: .userInitiated) {
-            do {
-                _ = try store.restore(.sharingd, log: { collector.add($0) })
-                return .success(())
-            } catch {
-                collector.add("[Err] \(error.localizedDescription)")
-                return .failure(error)
-            }
-        }.value
-        busy = false
-        log = collector.snapshot
-        await load()
-        switch result {
-        case .success:
-            alertMessage = L("Original AirDrop settings restored and active immediately.")
-        case .failure(let error):
-            alertMessage = L("Failed: ") + error.localizedDescription
-        }
-    }
 }
 
 struct AirDropTool: View {
     @StateObject private var model = AirDropModel()
-    @State private var confirmRestore = false
 
     private var localizedDiscoverableMode: String {
         switch model.currentDiscoverable {
@@ -170,40 +124,12 @@ struct AirDropTool: View {
                     }
                 }
 
-                if model.unlimitedEveryone {
-                    Toggle(isOn: $model.setEveryoneNow) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("Also switch receiving mode to “Everyone”"))
-                            Text(L("Sets DiscoverableMode to Everyone immediately so AirDrop stays open without manual toggling."))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
             } header: {
                 Text(L("AirDrop Enhancement"))
             } footer: {
                 Text(L("Takes effect immediately upon tapping Apply — sharingd reads this setting live without requiring a reboot or respring."))
             }
 
-            if model.hasBackup {
-                Section {
-                    Button(role: .destructive) {
-                        confirmRestore = true
-                    } label: {
-                        Label(L("Restore original AirDrop settings"), systemImage: "arrow.uturn.backward")
-                    }
-                    .disabled(model.busy)
-                    .confirmationDialog(L("Restore original AirDrop settings?"),
-                                        isPresented: $confirmRestore,
-                                        titleVisibility: .visible) {
-                        Button(L("Restore"), role: .destructive) {
-                            Task { await model.restoreOriginal() }
-                        }
-                        Button(L("Cancel"), role: .cancel) {}
-                    }
-                }
-            }
         }
         .navigationTitle(L("AirDrop"))
         .navigationBarTitleDisplayMode(.inline)

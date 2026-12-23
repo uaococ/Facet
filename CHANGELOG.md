@@ -6,6 +6,7 @@ English | [简体中文](CHANGELOG_ZH-CN.md)
 
 ### Fixed
 
+- **AirDrop page simplified**: the redundant "also switch receiving mode" toggle and Restore button are removed; turning the permanent-Everyone switch off is the restore.
 - **Token page flicker**: re-running diagnostics on entry no longer collapses the card; the previous result stays on screen. Diagnostics drops the version line and the per-path read/write brackets.
 
 ## [0.2.6-20261223.1] - 2026-12-23
