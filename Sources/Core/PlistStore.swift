@@ -179,6 +179,20 @@ final class PlistStore {
         }
     }
 
+    /// Drops one key from the snapshot record without touching the system
+    /// value. For keys Facet no longer manages (e.g. AirDrop DiscoverableMode,
+    /// which the user switches in system settings): otherwise the user's own
+    /// system toggles keep changing the diagnostics changed-count.
+    func forgetKey(_ domain: PlistDomain, _ key: String) {
+        guard var saved = try? originals(domain), saved[key] != nil else { return }
+        saved.removeValue(forKey: key)
+        if saved.isEmpty {
+            try? Hotd0g.remove(snapshotPath(domain))
+        } else if let bytes = try? PropertyListSerialization.data(fromPropertyList: saved, format: .binary, options: 0) {
+            try? Hotd0g.writeCreating(snapshotPath(domain), bytes)
+        }
+    }
+
     // MARK: - Direct system plist I/O via hotd0g
 
     /// Reads the real system preference file under `/private/var/mobile/Library/Preferences/`.

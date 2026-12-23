@@ -28,6 +28,7 @@ final class AirDropModel: ObservableObject {
     func load() async {
         let store = PlistStore.shared
         let snap = await Task.detached { () -> (Bool, String) in
+            store.forgetKey(.sharingd, Self.discoverableKey)
             let dict = store.dictionary(for: .sharingd)
             let unlim = (dict[Self.overrideKey] as? NSNumber)?.boolValue == true
             let mode = (dict[Self.discoverableKey] as? String) ?? ""
