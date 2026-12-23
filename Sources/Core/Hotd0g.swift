@@ -244,6 +244,16 @@ enum Hotd0g {
         try withTransportLock { try check(dict(hd_grant_path(path))) }
     }
 
+    /// Grant without the token-coverage shortcut. A consumed
+    /// app-sandbox.read-write token for Library does not authorize creating
+    /// directories under Library/WebClips (EPERM); the FileProvider fid
+    /// grant hd_grant_path performs does. Callers that mkdir under Library
+    /// must use this even after Token activation marked coverage.
+    static func grantForced(_ path: String) throws {
+        if isUnsandboxed { return }
+        try withTransportLock { try check(dict(hd_grant_path(path))) }
+    }
+
     // MARK: - File I/O
 
     /// Reads a whole file, or nil when it does not exist.

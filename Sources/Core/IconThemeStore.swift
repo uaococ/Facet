@@ -448,10 +448,12 @@ final class IconThemeStore {
     private func ensureDirectory(_ path: String) throws {
         var isDir: ObjCBool = false
         if fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue { return }
-        // Plain mkdir fails with EPERM under /var/mobile/Library/WebClips when
-        // the sandbox extension lease is not active in this process; route
-        // through Hotd0g, which re-grants the parent before creating.
+        // Plain mkdir fails with EPERM under /var/mobile/Library/WebClips:
+        // a consumed Library token does not cover creating directories
+        // there, and grant() skips re-granting once coverage is marked.
+        // Force the FileProvider grant for the parent, then create.
         do {
+            try? Hotd0g.grantForced((path as NSString).deletingLastPathComponent)
             try Hotd0g.ensureDirectory(path)
         } catch {
             throw IconThemeError.io("mkdir \(path): \(error.localizedDescription)")
