@@ -2,6 +2,12 @@
 
 English | [简体中文](CHANGELOG_ZH-CN.md)
 
+## [0.2.6-20261223.2] - 2026-12-23
+
+### Fixed
+
+- **Token page flicker**: re-running diagnostics on entry no longer collapses the card; the previous result stays on screen. Diagnostics drops the version line and the per-path read/write brackets.
+
 ## [0.2.6-20261223.1] - 2026-12-23
 
 ### Removed & Adjusted

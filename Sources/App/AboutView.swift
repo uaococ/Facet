@@ -78,14 +78,14 @@ struct SandboxTokenView: View {
                     activateAndCopy()
                 } label: {
                     HStack(spacing: 8) {
-                        if isActivating {
+                        if isActivating && helperToken.isEmpty {
                             ProgressView()
                         } else {
                             Image(systemName: helperToken.isEmpty ? "bolt.horizontal.circle" : "checkmark.circle.fill")
                                 .foregroundStyle(helperToken.isEmpty ? Color.accentColor : Color.green)
                         }
-                        Text(isActivating ? "正在激活…"
-                             : helperToken.isEmpty ? "激活并复制 Token"
+                        Text(helperToken.isEmpty
+                             ? (isActivating ? "正在激活…" : "激活并复制 Token")
                              : "已激活，点击复制 Token")
                         Spacer(minLength: 0)
                     }
@@ -102,14 +102,15 @@ struct SandboxTokenView: View {
             }
 
             Section {
-                if diagRunning {
+                if diagText.isEmpty {
                     HStack {
                         Text("诊断")
                         Spacer()
                         ProgressView()
                     }
-                }
-                if !diagText.isEmpty {
+                } else {
+                    // Keep the previous result on screen while re-running so
+                    // the section does not flicker on every entry.
                     Text(diagText)
                         .font(.caption2.monospaced())
                         .textSelection(.enabled)
@@ -207,7 +208,6 @@ struct SandboxTokenView: View {
     private nonisolated static func simplified(wallet: String, board: String, bar: String) -> String {
         func has(_ text: String, _ needle: String) -> Bool { text.contains(needle) }
         var lines: [String] = []
-        lines.append("版本 \(Brand.version)（\(Brand.build)）· iOS \(UIDevice.current.systemVersion)")
         lines.append("\(has(wallet, "connect: ok") ? "✓" : "✗") 签名连接（\(has(wallet, "connect: ok") ? "正常" : "失败")）")
 
         // Token paths: activate first so the check reflects real access.
@@ -221,7 +221,7 @@ struct SandboxTokenView: View {
                 && ((try? fm.contentsOfDirectory(atPath: path)) != nil)
             let writable = fm.isWritableFile(atPath: path)
             if readable && writable { okCount += 1 }
-            tokenLines.append("\(readable && writable ? "✓" : "✗")（读\(readable ? "✓" : "✗") 写\(writable ? "✓" : "✗")）\(path)")
+            tokenLines.append("\(readable && writable ? "✓" : "✗") \(path)")
         }
         lines.append("")
         lines.append("Token 路径 \(okCount)/\(paths.count) 可读写")
