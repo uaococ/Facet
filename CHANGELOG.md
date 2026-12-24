@@ -2,6 +2,10 @@
 
 English | [简体中文](CHANGELOG_ZH-CN.md)
 
+## [0.2.6-20261224.2] - 2026-12-24
+
+- **Custom icons**: removing/restoring a WebClip also re-grants access; grants no longer skip after Token activation.
+
 ## [0.2.6-20261224.1] - 2026-12-24
 
 - **Custom icons**: creating the WebClip folder re-grants access first, fixing "Operation not permitted".

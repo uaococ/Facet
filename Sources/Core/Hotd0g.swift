@@ -240,7 +240,11 @@ enum Hotd0g {
 
     static func grant(_ path: String) throws {
         if isUnsandboxed { return }
-        if hasTokenCoverage(for: path) { return }
+        // No token-coverage shortcut: a consumed app-sandbox.read-write
+        // token does not authorize every operation under its root (creating
+        // or deleting directories under Library/WebClips is EPERM), while
+        // the FileProvider grant hd_grant_path performs does. Skipping the
+        // grant after Token activation broke custom-icon create/remove.
         try withTransportLock { try check(dict(hd_grant_path(path))) }
     }
 
